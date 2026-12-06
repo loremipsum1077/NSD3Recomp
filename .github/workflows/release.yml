@@ -235,9 +235,28 @@ jobs:
           git clone --filter=blob:none https://github.com/loremipsum1077/NSDiablo3Decomp NSDiablo3Decomp
           git -C NSDiablo3Decomp checkout --detach "$ref"
 
+      # GitHub's Mac only: its Python installer needs sudo and /Users/runner. A self-hosted Mac
+      # uses its own Homebrew Python (brew install python@3.13).
       - uses: actions/setup-python@v7
+        if: vars.MACOS_RUNNER == ''
         with:
           python-version: "3.13"
+
+      - name: Use the Mac's own Python
+        if: vars.MACOS_RUNNER != ''
+        shell: bash
+        run: |
+          for py in python3.13 python3.14 python3.12 python3.11; do
+            if command -v "$py" >/dev/null; then
+              mkdir -p "$RUNNER_TEMP/python"
+              ln -sf "$(command -v "$py")" "$RUNNER_TEMP/python/python"
+              echo "$RUNNER_TEMP/python" >> "$GITHUB_PATH"
+              "$py" --version
+              exit 0
+            fi
+          done
+          echo "No Python 3.11 or newer on PATH: run brew install python@3.13 on the Mac."
+          exit 1
 
       - name: Install ccache
         shell: bash

@@ -15,7 +15,7 @@ repo="https://github.com/loremipsum1077/NSD3Recomp"
 label="nsd3-mac"
 [ "$(id -u)" = 0 ] || { echo "Run it with sudo."; exit 1; }
 id "$user" >/dev/null 2>&1 || { echo "No macOS user named $user: make it in System Settings > Users & Groups first."; exit 1; }
-command -v ccache >/dev/null || [ -x /opt/homebrew/bin/ccache ] || { echo "Install ccache first (brew install ccache) from your own account."; exit 1; }
+command -v ccache >/dev/null || [ -x /opt/homebrew/bin/ccache ] || { echo "Install ccache first (brew install ccache python@3.13) from your own account."; exit 1; }
 
 home=$(dscl . -read "/Users/$user" NFSHomeDirectory | awk '{print $2}')
 dir="$home/actions-runner"

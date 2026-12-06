@@ -24,7 +24,7 @@ faster, and its build folder stays between runs, so ccache and the downloads are
 
 1. System Settings > Users & Groups > Add User: a Standard user named `ghrunner`. Nobody
    needs to sign in to it.
-2. From your own account: `brew install ccache` (Xcode's command line tools must be installed).
+2. From your own account: `brew install ccache python@3.13` (Xcode's command line tools must be installed).
 3. In the repository, Settings > Actions > Runners > New self-hosted runner. Copy the token
    from the `./config.sh` line on that page (it lasts one hour); ignore the other commands.
 4. In Terminal: `sudo bash tools/ci/setup-mac-runner.sh ghrunner <token>`. It installs the
