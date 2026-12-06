@@ -102,6 +102,16 @@ def run(command, cwd=None, env=None):
     subprocess.run(command, cwd=cwd, env=env, check=True)
 
 
+def with_ccache(env):
+    """env with ccache's compiler-named links (RELEASE_CCACHE_LINKS, which the release workflow
+    sets) first on PATH, so a configure-and-make build's cc, gcc or clang goes through ccache.
+    Unchanged when it is not set. CMake builds use CMAKE_<LANG>_COMPILER_LAUNCHER instead."""
+    links = os.environ.get("RELEASE_CCACHE_LINKS")
+    if not links:
+        return dict(env)
+    return {**env, "PATH": links + os.pathsep + env.get("PATH", "")}
+
+
 def fetch(url, sha256, cache):
     cache.mkdir(parents=True, exist_ok=True)
     path = cache / url.rsplit("/", 1)[1]

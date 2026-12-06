@@ -7,6 +7,11 @@
 # run's artifacts (release: Windows, release-linux: Linux, release-macos: macOS), so a broken build shows up before a
 # release. A push that only changes docs builds nothing, and a newer push to dev cancels the
 # build still running for an older one.
+#
+# Speed: the Linux and macOS jobs compile through ccache, whose files are kept in the Actions
+# cache (dev's caches are also read by tag builds, as dev is the default branch), and macOS keeps
+# libc++ unpacked from LLVM's release. Only push and workflow_dispatch run this, never
+# pull_request, so nothing from a fork can write those caches.
 name: Release
 
 on:
@@ -96,6 +101,14 @@ jobs:
   linux:
     runs-on: ubuntu-22.04
     timeout-minutes: 120
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/ccache
+      CCACHE_MAXSIZE: 1G
+      # The release's own clang is unpacked (and stripped) again each run: compare its bytes.
+      CCACHE_COMPILERCHECK: content
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      RELEASE_CCACHE_LINKS: /usr/lib/ccache
     steps:
       - uses: actions/checkout@v7
         with:
@@ -120,7 +133,14 @@ jobs:
       # The sysroot's packages (glibc's and Linux's headers are installed already), and zstd
       # for LLVM's release.
       - name: Install the packages the release takes files from
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsdl2-dev zstd
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsdl2-dev zstd ccache
+
+      # A new cache each run (Actions caches cannot be overwritten), starting from the newest one.
+      - uses: actions/cache@v6
+        with:
+          path: ccache
+          key: ccache-linux-${{ github.run_id }}
+          restore-keys: ccache-linux-
 
       - name: Make the release
         shell: bash
@@ -129,8 +149,10 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME}"
           case "$version" in v*) ;; *) version="v0.0.0-${GITHUB_SHA::7}" ;; esac
+          ccache -z
           python NSD3Recomp/tools/release/make_release_linux.py --version "$version" \
             --decomp NSDiablo3Decomp --out dist --work build
+          ccache -s
 
       - name: Check the toolchain and the setup step
         shell: bash
@@ -180,6 +202,12 @@ jobs:
   macos:
     runs-on: macos-15
     timeout-minutes: 120
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/ccache
+      CCACHE_MAXSIZE: 1G
+      CCACHE_COMPILERCHECK: content
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
       - uses: actions/checkout@v7
         with:
@@ -201,13 +229,38 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Install ccache
+        shell: bash
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          brew install ccache
+          links="$(brew --prefix)/opt/ccache/libexec"
+          test -x "$links/clang"
+          echo "RELEASE_CCACHE_LINKS=$links" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v6
+        with:
+          path: ccache
+          key: ccache-macos-${{ github.run_id }}
+          restore-keys: ccache-macos-
+
+      # libc++ as make_release_macos.py unpacks it from LLVM's release (named by LLVM's version).
+      - uses: actions/cache@v6
+        with:
+          path: build/libcxx-*
+          key: libcxx-macos-${{ hashFiles('NSD3Recomp/tools/release/make_release_macos.py') }}
+
       - name: Make the release
         shell: bash
         run: |
           version="${GITHUB_REF_NAME}"
           case "$version" in v*) ;; *) version="v0.0.0-${GITHUB_SHA::7}" ;; esac
+          ccache -z
           python NSD3Recomp/tools/release/make_release_macos.py --version "$version" \
             --decomp NSDiablo3Decomp --out dist --work build
+          ccache -s
 
       - name: Check the toolchain and the setup step
         shell: bash

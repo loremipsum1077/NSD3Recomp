@@ -217,7 +217,7 @@ def build_protoc(work, target):
     if source.exists():
         shutil.rmtree(source)
     untar(archive, source)
-    env = {**os.environ, "CXXFLAGS": "-O2 -std=c++11", "LDFLAGS": "-static-libstdc++ -static-libgcc"}
+    env = mr.with_ccache({**os.environ, "CXXFLAGS": "-O2 -std=c++11", "LDFLAGS": "-static-libstdc++ -static-libgcc"})
     run(["./configure", "--disable-shared"], cwd=source, env=env)
     run(["make", "-C", "src", f"-j{os.cpu_count() or 4}", "protoc"], cwd=source, env=env)
     (target / "bin").mkdir(parents=True, exist_ok=True)
@@ -314,7 +314,10 @@ def main():
     args.out, args.work = args.out.resolve(), args.work.resolve()
 
     name = f"NSD3Recomp-{args.version}"
-    stage = args.work / name
+    # The same folder for every version, so the release workflow's compiler cache (ccache) finds
+    # the builds below again: their paths are part of what it compares. The archives still put
+    # everything under `name`.
+    stage = args.work / "stage"
     if stage.exists():
         shutil.rmtree(stage)
     toolchain = stage / "toolchain"
