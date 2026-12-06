@@ -7,6 +7,11 @@
 # run's artifacts (release: Windows, release-linux: Linux, release-macos: macOS), so a broken build shows up before a
 # release. A push that only changes docs builds nothing, and a newer push to dev cancels the
 # build still running for an older one.
+#
+# Speed: the Linux and macOS jobs compile through ccache, whose files are kept in the Actions
+# cache (dev's caches are also read by tag builds, as dev is the default branch), and macOS keeps
+# libc++ unpacked from LLVM's release. Only push and workflow_dispatch run this, never
+# pull_request, so nothing from a fork can write those caches.
 name: Release
 
 on:
@@ -35,7 +40,9 @@ concurrency:
 
 jobs:
   windows:
-    runs-on: windows-latest
+    # GitHub's runner, or the repository variable WINDOWS_RUNNER's runner label (a self-hosted
+    # PC with Git for Windows' bash on PATH; see docs/SELF-HOSTED-RUNNER.md).
+    runs-on: ${{ vars.WINDOWS_RUNNER || 'windows-latest' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
@@ -52,6 +59,7 @@ jobs:
           fi
           echo "Shipping NSDiablo3Decomp $ref"
           git config --global core.longpaths true
+          rm -rf NSDiablo3Decomp  # a self-hosted runner keeps its folders between runs
           git clone --filter=blob:none https://github.com/loremipsum1077/NSDiablo3Decomp NSDiablo3Decomp
           git -C NSDiablo3Decomp checkout --detach "$ref"
 
@@ -66,6 +74,7 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME}"
           case "$version" in v*) ;; *) version="v0.0.0-${GITHUB_SHA::7}" ;; esac
+          rm -rf dist build/NSD3Recomp-*/  # a self-hosted runner keeps its folders between runs
           python NSD3Recomp/tools/release/make_release.py --version "$version" \
             --decomp NSDiablo3Decomp --out dist --work build
 
@@ -94,8 +103,19 @@ jobs:
           retention-days: ${{ startsWith(github.ref, 'refs/heads/') && 7 || 14 }}
 
   linux:
-    runs-on: ubuntu-22.04
+    # GitHub's runner, or the repository variable LINUX_RUNNER's runner label (a self-hosted
+    # Ubuntu 22.04 with passwordless sudo, such as a Docker container: the sysroot is taken from
+    # this machine's packages, so it must be 22.04; see docs/SELF-HOSTED-RUNNER.md).
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 120
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/ccache
+      CCACHE_MAXSIZE: 1G
+      # The release's own clang is unpacked (and stripped) again each run: compare its bytes.
+      CCACHE_COMPILERCHECK: content
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      RELEASE_CCACHE_LINKS: /usr/lib/ccache
     steps:
       - uses: actions/checkout@v7
         with:
@@ -110,6 +130,7 @@ jobs:
             git ls-remote --exit-code --tags https://github.com/loremipsum1077/NSDiablo3Decomp "refs/tags/$ref" >/dev/null || ref=dev
           fi
           echo "Shipping NSDiablo3Decomp $ref"
+          rm -rf NSDiablo3Decomp  # a self-hosted runner keeps its folders between runs
           git clone --filter=blob:none https://github.com/loremipsum1077/NSDiablo3Decomp NSDiablo3Decomp
           git -C NSDiablo3Decomp checkout --detach "$ref"
 
@@ -120,7 +141,14 @@ jobs:
       # The sysroot's packages (glibc's and Linux's headers are installed already), and zstd
       # for LLVM's release.
       - name: Install the packages the release takes files from
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsdl2-dev zstd
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsdl2-dev zstd ccache
+
+      # A new cache each run (Actions caches cannot be overwritten), starting from the newest one.
+      - uses: actions/cache@v6
+        with:
+          path: ccache
+          key: ccache-linux-${{ github.run_id }}
+          restore-keys: ccache-linux-
 
       - name: Make the release
         shell: bash
@@ -129,8 +157,11 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME}"
           case "$version" in v*) ;; *) version="v0.0.0-${GITHUB_SHA::7}" ;; esac
+          rm -rf dist  # a self-hosted runner keeps its folders between runs
+          ccache -z
           python NSD3Recomp/tools/release/make_release_linux.py --version "$version" \
             --decomp NSDiablo3Decomp --out dist --work build
+          ccache -s
 
       - name: Check the toolchain and the setup step
         shell: bash
@@ -178,8 +209,17 @@ jobs:
           retention-days: ${{ startsWith(github.ref, 'refs/heads/') && 7 || 14 }}
 
   macos:
-    runs-on: macos-15
+    # GitHub's Mac, or the repository variable MACOS_RUNNER's runner label (a self-hosted Mac, see
+    # docs/SELF-HOSTED-RUNNER.md). This workflow has no pull_request trigger, so it never runs
+    # code from someone else's pull request on that Mac.
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-15' }}
     timeout-minutes: 120
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/ccache
+      CCACHE_MAXSIZE: 1G
+      CCACHE_COMPILERCHECK: content
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
       - uses: actions/checkout@v7
         with:
@@ -194,20 +234,66 @@ jobs:
             git ls-remote --exit-code --tags https://github.com/loremipsum1077/NSDiablo3Decomp "refs/tags/$ref" >/dev/null || ref=dev
           fi
           echo "Shipping NSDiablo3Decomp $ref"
+          rm -rf NSDiablo3Decomp  # a self-hosted runner keeps its folders between runs
           git clone --filter=blob:none https://github.com/loremipsum1077/NSDiablo3Decomp NSDiablo3Decomp
           git -C NSDiablo3Decomp checkout --detach "$ref"
 
+      # GitHub's Mac only: its Python installer needs sudo and /Users/runner. A self-hosted Mac
+      # uses its own Homebrew Python (brew install python@3.13).
       - uses: actions/setup-python@v7
+        if: vars.MACOS_RUNNER == ''
         with:
           python-version: "3.13"
+
+      - name: Use the Mac's own Python
+        if: vars.MACOS_RUNNER != ''
+        shell: bash
+        run: |
+          for py in python3.13 python3.14 python3.12 python3.11; do
+            if command -v "$py" >/dev/null; then
+              mkdir -p "$RUNNER_TEMP/python"
+              ln -sf "$(command -v "$py")" "$RUNNER_TEMP/python/python"
+              echo "$RUNNER_TEMP/python" >> "$GITHUB_PATH"
+              "$py" --version
+              exit 0
+            fi
+          done
+          echo "No Python 3.11 or newer on PATH: run brew install python@3.13 on the Mac."
+          exit 1
+
+      - name: Install ccache
+        shell: bash
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          command -v ccache >/dev/null || brew install ccache  # a self-hosted Mac has it already
+          links="$(brew --prefix)/opt/ccache/libexec"
+          test -x "$links/clang"
+          echo "RELEASE_CCACHE_LINKS=$links" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v6
+        with:
+          path: ccache
+          key: ccache-macos-${{ github.run_id }}
+          restore-keys: ccache-macos-
+
+      # libc++ as make_release_macos.py unpacks it from LLVM's release (named by LLVM's version).
+      - uses: actions/cache@v6
+        with:
+          path: build/libcxx-*
+          key: libcxx-macos-${{ hashFiles('NSD3Recomp/tools/release/make_release_macos.py') }}
 
       - name: Make the release
         shell: bash
         run: |
           version="${GITHUB_REF_NAME}"
           case "$version" in v*) ;; *) version="v0.0.0-${GITHUB_SHA::7}" ;; esac
+          rm -rf dist  # a self-hosted Mac keeps its folders between runs
+          ccache -z
           python NSD3Recomp/tools/release/make_release_macos.py --version "$version" \
             --decomp NSDiablo3Decomp --out dist --work build
+          ccache -s
 
       - name: Check the toolchain and the setup step
         shell: bash

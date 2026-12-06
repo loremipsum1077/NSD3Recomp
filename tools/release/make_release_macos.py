@@ -113,11 +113,21 @@ def untar(archive, target, strip=1, members=()):
     run(["tar", "-xf", archive, "-C", target, f"--strip-components={strip}", *members])
 
 
-def libcxx(archive, target):
-    """LLVM's libc++ and libc++abi with their headers, from LLVM's macOS release."""
-    top = f"LLVM-{LLVM_VERSION}-macOS-ARM64"
-    say(f"Unpacking libc++ from {archive.name}")
-    untar(archive, target, members=[f"{top}/{rel}" for rel in LLVM_KEEP])
+def libcxx(cache, work, target):
+    """LLVM's libc++ and libc++abi with their headers, from LLVM's macOS release. They are
+    kept unpacked in work/libcxx-<version> (the release workflow caches that folder): finding
+    them in LLVM's 600 MB .tar.xz takes the runner over a minute and a half."""
+    kept = work / f"libcxx-{LLVM_VERSION}"
+    if not all((kept / rel).exists() for rel in LLVM_KEEP):
+        archive = fetch(*LLVM, cache)
+        top = f"LLVM-{LLVM_VERSION}-macOS-ARM64"
+        say(f"Unpacking libc++ from {archive.name}")
+        partial = work / f"libcxx-{LLVM_VERSION}.partial"
+        shutil.rmtree(partial, ignore_errors=True)
+        untar(archive, partial, members=[f"{top}/{rel}" for rel in LLVM_KEEP])
+        shutil.rmtree(kept, ignore_errors=True)
+        partial.rename(kept)
+    shutil.copytree(kept, target, symlinks=True, dirs_exist_ok=True)
     with urllib.request.urlopen(LLVM_LICENSE, timeout=60) as response:
         (target / "LICENSE.TXT").write_bytes(response.read())
 
@@ -150,9 +160,10 @@ def build_ffmpeg(work, target):
         shutil.rmtree(source)
     untar(fetch(*FFMPEG, work / "downloads"), source)
     flags = f"-mmacosx-version-min={MIN_MACOS}"
+    env = mr.with_ccache(os.environ)
     run(["./configure", f"--prefix={target}", "--cc=clang", "--arch=arm64", f"--extra-cflags={flags}",
-         f"--extra-ldflags={flags}", *FFMPEG_CONFIGURE], cwd=source)
-    run(["make", f"-j{os.cpu_count() or 4}", "ffmpeg"], cwd=source)
+         f"--extra-ldflags={flags}", *FFMPEG_CONFIGURE], cwd=source, env=env)
+    run(["make", f"-j{os.cpu_count() or 4}", "ffmpeg"], cwd=source, env=env)
     (target / "bin").mkdir(parents=True, exist_ok=True)
     shutil.copy2(source / "ffmpeg", target / "bin" / "ffmpeg")
     run(["strip", target / "bin" / "ffmpeg"])
@@ -166,7 +177,7 @@ def build_protoc(work, target):
     if source.exists():
         shutil.rmtree(source)
     untar(fetch(*PROTOBUF, work / "downloads"), source)
-    env = {**env_min(), "CXXFLAGS": "-O2 -std=c++11"}
+    env = mr.with_ccache({**env_min(), "CXXFLAGS": "-O2 -std=c++11"})
     run(["./configure", "--disable-shared"], cwd=source, env=env)
     run(["make", "-C", "src", f"-j{os.cpu_count() or 4}", "protoc"], cwd=source, env=env)
     (target / "bin").mkdir(parents=True, exist_ok=True)
@@ -220,7 +231,8 @@ def zip_folder(folder, out, top):
 
 def make_tar(folder, out, top):
     say(f"Writing {out}")
-    run(["tar", "-cJf", out, "-s", f",^\\.,{top},", "-C", folder, "."])
+    # xz on every core (bsdtar's option): one thread took a minute.
+    run(["tar", "-cJf", out, "--options", f"xz:threads={os.cpu_count() or 4}", "-s", f",^\\.,{top},", "-C", folder, "."])
 
 
 def main():
@@ -235,14 +247,17 @@ def main():
     args.out, args.work = args.out.resolve(), args.work.resolve()
 
     name = f"NSD3Recomp-{args.version}"
-    stage = args.work / name
+    # The same folder for every version, so the release workflow's compiler cache (ccache) finds
+    # the builds below again: their paths are part of what it compares. The archives still put
+    # everything under `name`.
+    stage = args.work / "stage"
     if stage.exists():
         shutil.rmtree(stage)
     toolchain = stage / "toolchain"
     cache = args.work / "downloads"
     notices = []
 
-    libcxx(fetch(*LLVM, cache), toolchain / "llvm")
+    libcxx(cache, args.work, toolchain / "llvm")
     notices.append(("llvm", LLVM[0].rsplit("/", 1)[1], LLVM[1], "Apache-2.0 with LLVM exception (libc++ and "
                     "libc++abi only, with their headers)",
                     f"https://github.com/llvm/llvm-project/releases/tag/llvmorg-{LLVM_VERSION}"))
