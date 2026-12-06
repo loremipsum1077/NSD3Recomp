@@ -17,16 +17,18 @@ faster, and its build folder stays between runs, so ccache and the downloads are
 - Run the runner under its own macOS user account, so a job can't read your game copies,
   saves or keys. No game files or keys are ever needed for the release build.
 
-## Setup (once)
+## Mac setup (once)
 
-1. Make a standard macOS user, for example `ghrunner`, and log in as it once. Install Xcode's
-   command line tools (`xcode-select --install`). Homebrew must be on its PATH (the workflow
-   installs ccache with it).
-2. In the repository, Settings > Actions > Runners > New self-hosted runner, pick macOS and
-   ARM64, and run the shown commands as `ghrunner`. When `config.sh` asks for labels, add
-   `nsd3-mac`. The registration token in those commands lasts one hour.
-3. Install it as a service so it starts on its own: `./svc.sh install && ./svc.sh start`.
-4. Settings > Secrets and variables > Actions > Variables: add `MACOS_RUNNER` = `nsd3-mac`.
+1. System Settings > Users & Groups > Add User: a Standard user named `ghrunner`. Nobody
+   needs to sign in to it.
+2. From your own account: `brew install ccache` (Xcode's command line tools must be installed).
+3. In the repository, Settings > Actions > Runners > New self-hosted runner. Copy the token
+   from the `./config.sh` line on that page (it lasts one hour); ignore the other commands.
+4. In Terminal: `sudo bash tools/ci/setup-mac-runner.sh ghrunner <token>`. It installs the
+   runner in ghrunner's home and starts it as a LaunchDaemon that runs as ghrunner whether or
+   not anyone is signed in.
+5. Keep the Mac from sleeping (System Settings > Energy, or `sudo pmset -c sleep 0` on power).
+6. Settings > Secrets and variables > Actions > Variables: add `MACOS_RUNNER` = `nsd3-mac`.
 
 To go back to GitHub's Mac (for example while the Mac is away), delete the variable. With the
 variable set and the Mac off, the job waits up to a day for it.
