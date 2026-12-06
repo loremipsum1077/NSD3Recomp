@@ -13,6 +13,7 @@ can ignore the build options: the in-game pages set the same things.
 
 - [Showcase](#showcase)
 - [The mods](#the-mods)
+- [Switch cheat codes](#switch-cheat-codes): how to use the cheat file you already have
 - [1.0 arenas](#10-arenas)
 - [PS4 pack](#ps4-pack)
 
@@ -318,7 +319,8 @@ the stash. Choose mods in the game.
   one that isn't, it gives the address the code writes; open a mod request with that line.
   A line starting with `#` leaves a code out. Known codes so far: `[Unlimited MP]`
   (`04000000 0047ACFC D503201F`), the same as Unlimited resource above.
-  `src/mods/cheat_codes.cpp`, where a new code is one line of its table.
+  `src/mods/cheat_codes.cpp`, where a new code is one line of its table. Step by step for
+  players: [Switch cheat codes](#switch-cheat-codes).
 - **Whimsyshire Steed Charge** (setting `whimsy_steed`, under **Mods: Classes >
   Crusader**, at the next start): the Crusader's Steed Charge spirit horse, and its rider, in Whimsyshire's bright
   pastel rainbow instead of the skill's blue (or a rune's colour). Bands of pink, lemon,
@@ -535,6 +537,52 @@ the stash. Choose mods in the game.
   pack writes them.
   `src/mods/loose_files.cpp`; turn it off with `-DD3_MOD_LOOSE_FILES=`.
 
+## Switch cheat codes
+
+If you already have Switch cheat codes for Diablo III (the text files with `[Name]` lines and
+rows of hex numbers that Atmosphere and similar tools use), you can drop them into the game as
+they are. You don't need to compile anything or know how the codes work.
+
+1. **Find your save folder.** In a release it is `recompdata/saves/` inside the release's
+   folder (or RecompLauncher's data folder); see
+   [Where your files are](INSTALL.md#where-your-files-are). It's the folder with `mods.txt` in it.
+2. **Open its `cheats` folder**, or make one called `cheats` if it isn't there.
+3. **Copy your cheat file in and name it `codes.txt`.** Your Switch file is usually named
+   after the game's build id, such as `<build id>.txt`. You can also keep several files under
+   their own names in a folder `cheats/codes/`. The file should look like this:
+
+   ```
+   [Unlimited MP]
+   04000000 0047ACFC D503201F
+   ```
+
+   Codes must be for the Switch's version 2.7.7. Notepad or any text editor is fine.
+4. **Start a game, or keep playing.** The game reads the file when a game starts and again a
+   few seconds after you change it. Cheats it knows switch on at once.
+5. **Check what worked** in `cheats/codes-status.txt`, which the game writes next to your
+   file. Every cheat is listed as `on` or `not supported`:
+
+   ```
+   on             [Unlimited MP]: skills cost no resource  (codes.txt)
+   not supported  [Some Cheat]: main+0x123456 = 52800000 is not known yet ...  (codes.txt)
+   ```
+
+To **switch a single cheat off**, put `#` at the start of its code lines, or delete the cheat
+from the file. To **switch them all off**, set **Options > Mods: Gameplay > Cheat codes** to
+`off`, or delete the file. Within a few seconds the game goes back to normal.
+
+**Which cheats work:** a Switch code patches the Switch's own program, which this PC build
+doesn't contain. So the game recognises each code and turns on one of its own mods that does
+the same thing. A cheat works only when every one of its lines is recognised. So far:
+
+| Cheat | Code | Same as |
+|---|---|---|
+| `[Unlimited MP]` | `04000000 0047ACFC D503201F` | **Unlimited resource** on Mods: Gameplay |
+
+**A cheat that says `not supported`:** open a
+[mod request](https://github.com/loremipsum1077/NSD3Recomp/issues/new/choose) and paste its
+line from `codes-status.txt` along with the cheat from your file. Supported cheats are added
+in new releases.
 
 ## 1.0 arenas
 
