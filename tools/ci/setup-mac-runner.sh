@@ -35,7 +35,7 @@ sudo -u "$user" -H bash -c "cd '$dir' && ./config.sh --unattended --replace --ur
 # Before every job: refuse anything but a push or a manual run of this repository's own
 # workflows, so a pull request (from a fork above all) never runs here, even if someone adds a
 # workflow for it or approves one by mistake. Owned by root, so a job can't change it.
-guard_dir="/Library/Application Support/nsd3recomp-runner"
+guard_dir="/Library/nsd3recomp-runner"  # no spaces: the runner does not quote the hook's path
 guard="$guard_dir/job-started.sh"
 mkdir -p "$guard_dir"
 cat > "$guard" <<'GUARD'

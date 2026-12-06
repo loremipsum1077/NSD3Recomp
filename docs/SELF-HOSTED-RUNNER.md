@@ -14,7 +14,7 @@ faster, and its build folder stays between runs, so ccache and the downloads are
 - A pull request from a fork can carry its own new workflow file. In Settings > Actions >
   General, set "Approval for running fork pull request workflows" to require approval for all
   external contributors, and never approve a fork's run that touches `.github/workflows`.
-- The setup script installs a root-owned job-started hook (ACTIONS_RUNNER_HOOK_JOB_STARTED)
+- The setup script installs a root-owned job-started hook (ACTIONS_RUNNER_HOOK_JOB_STARTED, /Library/nsd3recomp-runner)
   that fails any job whose event isn't push or workflow_dispatch, so a pull request never runs
   on the Mac even if a fork's run is approved by mistake.
 - Run the runner under its own macOS user account, so a job can't read your game copies,
