@@ -1,7 +1,10 @@
-# Building the macOS release on your own Mac
+# Building the releases on your own machines
 
-The Release workflow's macOS job runs on GitHub's free Mac (3 cores) unless the repository
-variable `MACOS_RUNNER` names a self-hosted runner. A recent Apple silicon Mac is several times
+Each Release job runs on GitHub's free runners unless a repository variable names a
+self-hosted runner's label: `MACOS_RUNNER`, `WINDOWS_RUNNER`, `LINUX_RUNNER`. Delete a
+variable to send that job back to GitHub. The jobs still run at the same time, one per runner.
+
+GitHub's Mac has 3 cores. A recent Apple silicon Mac is several times
 faster, and its build folder stays between runs, so ccache and the downloads are always warm.
 
 ## Safety on a public repository
@@ -27,3 +30,18 @@ faster, and its build folder stays between runs, so ccache and the downloads are
 
 To go back to GitHub's Mac (for example while the Mac is away), delete the variable. With the
 variable set and the Mac off, the job waits up to a day for it.
+
+## Windows and Linux on a Windows PC
+
+- Windows job: a runner on Windows itself (Docker can't build it: the job needs Windows).
+  Git for Windows must be installed (its bash runs the steps). Labels: `nsd3-win`; variable
+  `WINDOWS_RUNNER` = `nsd3-win`. A separate Windows user keeps game copies out of reach.
+- Linux job: a runner in an Ubuntu 22.04 Docker container (Docker Desktop with WSL 2), with
+  passwordless sudo and git, build-essential, xz-utils, zstd and curl. It must be 22.04: the
+  release's sysroot is copied from that machine's own packages. The container is the isolation
+  here: it can't see the PC's files unless a folder is mounted into it. Labels: `nsd3-linux`;
+  variable `LINUX_RUNNER` = `nsd3-linux`.
+- Both can run on the PC at once, alongside the Mac's macOS job.
+
+Docker can't stand in for the Mac's separate user: Docker on a Mac runs Linux, and the macOS
+build needs Apple's compiler and frameworks.

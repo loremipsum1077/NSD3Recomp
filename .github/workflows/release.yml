@@ -40,7 +40,9 @@ concurrency:
 
 jobs:
   windows:
-    runs-on: windows-latest
+    # GitHub's runner, or the repository variable WINDOWS_RUNNER's runner label (a self-hosted
+    # PC with Git for Windows' bash on PATH; see docs/SELF-HOSTED-RUNNER.md).
+    runs-on: ${{ vars.WINDOWS_RUNNER || 'windows-latest' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
@@ -71,6 +73,7 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME}"
           case "$version" in v*) ;; *) version="v0.0.0-${GITHUB_SHA::7}" ;; esac
+          rm -rf dist build/NSD3Recomp-*/  # a self-hosted runner keeps its folders between runs
           python NSD3Recomp/tools/release/make_release.py --version "$version" \
             --decomp NSDiablo3Decomp --out dist --work build
 
@@ -99,7 +102,10 @@ jobs:
           retention-days: ${{ startsWith(github.ref, 'refs/heads/') && 7 || 14 }}
 
   linux:
-    runs-on: ubuntu-22.04
+    # GitHub's runner, or the repository variable LINUX_RUNNER's runner label (a self-hosted
+    # Ubuntu 22.04 with passwordless sudo, such as a Docker container: the sysroot is taken from
+    # this machine's packages, so it must be 22.04; see docs/SELF-HOSTED-RUNNER.md).
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 120
     env:
       CCACHE_DIR: ${{ github.workspace }}/ccache
@@ -149,6 +155,7 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME}"
           case "$version" in v*) ;; *) version="v0.0.0-${GITHUB_SHA::7}" ;; esac
+          rm -rf dist  # a self-hosted runner keeps its folders between runs
           ccache -z
           python NSD3Recomp/tools/release/make_release_linux.py --version "$version" \
             --decomp NSDiablo3Decomp --out dist --work build
