@@ -200,7 +200,10 @@ jobs:
           retention-days: ${{ startsWith(github.ref, 'refs/heads/') && 7 || 14 }}
 
   macos:
-    runs-on: macos-15
+    # GitHub's Mac, or the repository variable MACOS_RUNNER's runner label (a self-hosted Mac, see
+    # docs/SELF-HOSTED-RUNNER.md). This workflow has no pull_request trigger, so it never runs
+    # code from someone else's pull request on that Mac.
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-15' }}
     timeout-minutes: 120
     env:
       CCACHE_DIR: ${{ github.workspace }}/ccache
@@ -257,6 +260,7 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME}"
           case "$version" in v*) ;; *) version="v0.0.0-${GITHUB_SHA::7}" ;; esac
+          rm -rf dist  # a self-hosted Mac keeps its folders between runs
           ccache -z
           python NSD3Recomp/tools/release/make_release_macos.py --version "$version" \
             --decomp NSDiablo3Decomp --out dist --work build
