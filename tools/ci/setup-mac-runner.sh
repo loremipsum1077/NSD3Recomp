@@ -32,6 +32,23 @@ chown -R "$user" "$dir"
 sudo -u "$user" -H bash -c "cd '$dir' && ./config.sh --unattended --replace --url '$repo' --token '$token' \
   --name '$(scutil --get LocalHostName)-$user' --labels '$label' --work _work"
 
+# Before every job: refuse anything but a push or a manual run of this repository's own
+# workflows, so a pull request (from a fork above all) never runs here, even if someone adds a
+# workflow for it or approves one by mistake. Owned by root, so a job can't change it.
+guard_dir="/Library/Application Support/nsd3recomp-runner"
+guard="$guard_dir/job-started.sh"
+mkdir -p "$guard_dir"
+cat > "$guard" <<'GUARD'
+#!/bin/bash
+case "$GITHUB_EVENT_NAME" in
+  push|workflow_dispatch) ;;
+  *) echo "This runner only takes push and workflow_dispatch jobs, not $GITHUB_EVENT_NAME."; exit 1 ;;
+esac
+[ "$GITHUB_REPOSITORY" = "loremipsum1077/NSD3Recomp" ] || { echo "Wrong repository: $GITHUB_REPOSITORY"; exit 1; }
+GUARD
+chown -R root:wheel "$guard_dir"
+chmod 755 "$guard_dir" "$guard"
+
 plist=/Library/LaunchDaemons/com.nsd3recomp.actions-runner.plist
 cat > "$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -45,6 +62,7 @@ cat > "$plist" <<PLIST
   <key>EnvironmentVariables</key><dict>
     <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     <key>HOME</key><string>$home</string>
+    <key>ACTIONS_RUNNER_HOOK_JOB_STARTED</key><string>$guard</string>
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
