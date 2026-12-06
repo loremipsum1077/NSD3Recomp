@@ -59,6 +59,7 @@ jobs:
           fi
           echo "Shipping NSDiablo3Decomp $ref"
           git config --global core.longpaths true
+          rm -rf NSDiablo3Decomp  # a self-hosted runner keeps its folders between runs
           git clone --filter=blob:none https://github.com/loremipsum1077/NSDiablo3Decomp NSDiablo3Decomp
           git -C NSDiablo3Decomp checkout --detach "$ref"
 
@@ -129,6 +130,7 @@ jobs:
             git ls-remote --exit-code --tags https://github.com/loremipsum1077/NSDiablo3Decomp "refs/tags/$ref" >/dev/null || ref=dev
           fi
           echo "Shipping NSDiablo3Decomp $ref"
+          rm -rf NSDiablo3Decomp  # a self-hosted runner keeps its folders between runs
           git clone --filter=blob:none https://github.com/loremipsum1077/NSDiablo3Decomp NSDiablo3Decomp
           git -C NSDiablo3Decomp checkout --detach "$ref"
 
@@ -232,6 +234,7 @@ jobs:
             git ls-remote --exit-code --tags https://github.com/loremipsum1077/NSDiablo3Decomp "refs/tags/$ref" >/dev/null || ref=dev
           fi
           echo "Shipping NSDiablo3Decomp $ref"
+          rm -rf NSDiablo3Decomp  # a self-hosted runner keeps its folders between runs
           git clone --filter=blob:none https://github.com/loremipsum1077/NSDiablo3Decomp NSDiablo3Decomp
           git -C NSDiablo3Decomp checkout --detach "$ref"
 
