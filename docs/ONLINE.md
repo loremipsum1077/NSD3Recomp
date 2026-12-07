@@ -63,6 +63,8 @@ which a computer cannot reach, it lists:
 - **Add online server**: type the server's address (`host`, `host:port`, or the
   `host:port#key` the owner gave you), then its passcode. The passcode shows as stars;
 - **Remove an online server** (once you have one): asks about each server in turn;
+- **LAN Play (PS4)** (builds with Switch data): play with a PS4 on your network, see
+  [LAN play with a PS4](LAN-COOP.md#lan-play-with-a-ps4);
 - **Local Communication**: LAN play, as before.
 
 While "Connecting" shows, the game checks the passcode with the server. Then it switches to
