@@ -511,6 +511,10 @@ On NVIDIA cards older than the RTX 20 / GTX 16 series (GTX 10-series and before)
 are off by default, because they made those cards reset (issue 169). The first time each new
 effect or area is drawn may hitch briefly while its pipeline is built; this fades as the shader
 cache fills. `--set vulkan_gpl=1` turns them back on.
+To help find what those cards get wrong, we may ask for a run with libraries back on and one of
+`gpl_optimize=1` (pipelines joined with full optimisation) or `gpl_whole=<hash>` (pipelines using
+that shader are built whole), for example
+`NSD3Recomp.exe --set gpu_checkpoints=1 --set vulkan_gpl=1 --set gpl_optimize=1`.
 
 **Reporting a problem**: open a [bug report](https://github.com/loremipsum1077/NSD3Recomp/issues/new/choose)
 with your system, graphics card, the release's `release.txt`, and `recompdata/logs/d3.log`
