@@ -308,6 +308,8 @@ VkPhysicalDeviceProperties g_gpuProps;
 bool g_frameOpen, g_uploadOpen;
 bool g_fillNonSolid;
 bool g_gpl;     // VK_EXT_graphics_pipeline_library: shaders compiled on their own, ahead (below)
+bool g_gplOptimize;        // gpl_optimize 1: join libraries with link-time optimisation (issue 169 test)
+std::string g_gplWhole;    // gpl_whole <hashes>: pipelines with these shaders made whole (issue 169 test)
 
 struct Image {
     VkImage image = VK_NULL_HANDLE;
@@ -3112,6 +3114,10 @@ VkResult MakeLibrary(VkGraphicsPipelineCreateInfo & gp, VkGraphicsPipelineLibrar
     li.flags = part;
     gp.pNext = &li;
     gp.flags |= VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
+    if (g_gplOptimize)
+    {
+        gp.flags |= VK_PIPELINE_CREATE_RETAIN_LINK_TIME_OPTIMIZATION_INFO_BIT_EXT;   // so the join can optimise
+    }
     VkResult r = CreatePipeline(&gp, out, !timed);
     if (r == VK_SUCCESS)
     {
@@ -3353,7 +3359,23 @@ Pipeline * MakePipelineFor(const PipelineKey & key, bool ahead)
     p->setLayouts[0] = vs->setLayout;
     p->setLayouts[1] = fs->setLayout;
     p->push = PushBytes();
-    if (g_gpl)
+    // Issue 169 tests: gpl_whole names shaders whose pipelines are made whole (as with
+    // vulkan_gpl 0, but only for them), and gpl_optimize joins with link-time optimisation,
+    // which compiles the joined pipeline properly (a hitch, as when made whole).
+    bool whole = false;
+    if (!g_gplWhole.empty())
+    {
+        char names[2][32];
+        snprintf(names[0], sizeof names[0], "%016llx", static_cast<unsigned long long>(vs->hash));
+        snprintf(names[1], sizeof names[1], "%016llx", static_cast<unsigned long long>(fs->hash));
+        whole = g_gplWhole.find(names[0]) != std::string::npos || g_gplWhole.find(names[1]) != std::string::npos;
+        static std::atomic<int> logged{0};
+        if (whole && g_gpl && logged++ < 20)
+        {
+            fprintf(stderr, "vulkan: pipeline made whole (gpl_whole): shaders %s (vertex) %s (fragment)\n", names[0], names[1]);
+        }
+    }
+    if (g_gpl && !whole)
     {
         // From the shaders' libraries, compiled ahead: joining them takes well under a millisecond.
         PipelineLibraries libs = {};
@@ -3364,6 +3386,7 @@ Pipeline * MakePipelineFor(const PipelineKey & key, bool ahead)
             link.pLibraries = libs.all;
             VkGraphicsPipelineCreateInfo gp = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
             gp.pNext = &link;
+            gp.flags = g_gplOptimize ? VK_PIPELINE_CREATE_LINK_TIME_OPTIMIZATION_BIT_EXT : 0;
             gp.layout = p->layout = LayoutOf(vs->setLayout, fs->setLayout, true);
             const auto began = std::chrono::steady_clock::now();
             if (CreatePipeline(&gp, &p->pipeline, ahead) == VK_SUCCESS)
@@ -3748,6 +3771,14 @@ void StartPipelineCache()
                   : Troubleshooting("D3_VULKAN_GPL", "vulkan_gpl") == "0"
                       ? "off (D3_VULKAN_GPL=0 or vulkan_gpl 0)"
                       : "off (the driver has no VK_EXT_graphics_pipeline_library)");
+    if (g_gplOptimize)
+    {
+        fprintf(stderr, "vulkan: pipelines: libraries joined with link-time optimisation (gpl_optimize 1)\n");
+    }
+    if (!g_gplWhole.empty())
+    {
+        fprintf(stderr, "vulkan: pipelines: made whole for shaders %s (gpl_whole)\n", g_gplWhole.c_str());
+    }
     if (g_gpl)
     {
         g_libraryThread = new std::thread(LibraryThread);
@@ -5597,6 +5628,8 @@ bool Start()
     vkGetPhysicalDeviceFeatures2(g_gpu, &has2);
     const bool gplOff = Troubleshooting("D3_VULKAN_GPL", "vulkan_gpl") == "0";
     g_gpl = gplListed && hasGpl.graphicsPipelineLibrary && !gplOff;
+    g_gplOptimize = g_gpl && Troubleshooting("D3_VULKAN_GPL_OPTIMIZE", "gpl_optimize") == "1";
+    g_gplWhole = g_gpl ? Troubleshooting("D3_VULKAN_GPL_WHOLE", "gpl_whole") : std::string();
     want.shaderInt16 = have.shaderInt16;
     want.shaderInt64 = have.shaderInt64;
     want.shaderImageGatherExtended = have.shaderImageGatherExtended;

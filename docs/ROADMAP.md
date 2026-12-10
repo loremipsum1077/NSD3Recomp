@@ -6,7 +6,21 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.39
+## Latest release: v0.4.40
+
+Released on 2026-12-10. New since v0.4.39:
+
+- **Two more graphics troubleshooting settings** ([#PRNUM](https://github.com/loremipsum1077/NSD3Recomp/pull/PRNUM),
+  for [#169](https://github.com/loremipsum1077/NSD3Recomp/issues/169)). On GTX 10-series cards the
+  graphics card resets on one level-geometry draw, and a run with `vulkan_gpl=0` (no pipeline
+  libraries) didn't reset. To find which part of joining libraries is at fault, without turning them
+  off for everyone, we may ask for a run with `gpl_optimize=1` (the driver fully optimises each joined
+  pipeline, as the extension's authors recommend) or `gpl_whole=<shader hash>` (only pipelines with
+  that shader are built whole). Both are off by default and change nothing unless given, for example
+  `NSD3Recomp.exe --set gpu_checkpoints=1 --set gpl_optimize=1`. Either one adds short hitches the
+  first time a pipeline is used.
+
+## v0.4.39
 
 Released on 2026-12-10. The same game as v0.4.38, released again so that RecompLauncher scans it
 afresh. v0.4.38's Linux archive was briefly flagged by two antivirus heuristics, which have since
@@ -817,7 +831,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.39 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.40 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
