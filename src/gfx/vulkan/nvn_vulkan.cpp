@@ -308,6 +308,7 @@ VkPhysicalDeviceProperties g_gpuProps;
 bool g_frameOpen, g_uploadOpen;
 bool g_fillNonSolid;
 bool g_gpl;     // VK_EXT_graphics_pipeline_library: shaders compiled on their own, ahead (below)
+static bool g_gplOldNvidia;   // pre-Turing NVIDIA: libraries off unless vulkan_gpl 1 (issue 169)
 
 struct Image {
     VkImage image = VK_NULL_HANDLE;
@@ -3747,7 +3748,8 @@ void StartPipelineCache()
             g_gpl ? "on: each shader is compiled ahead as the game loads it"
                   : Troubleshooting("D3_VULKAN_GPL", "vulkan_gpl") == "0"
                       ? "off (D3_VULKAN_GPL=0 or vulkan_gpl 0)"
-                      : "off (the driver has no VK_EXT_graphics_pipeline_library)");
+                  : g_gplOldNvidia ? "off (NVIDIA card older than Turing; vulkan_gpl 1 turns them on)"
+                                   : "off (the driver has no VK_EXT_graphics_pipeline_library)");
     if (g_gpl)
     {
         g_libraryThread = new std::thread(LibraryThread);
@@ -5595,7 +5597,14 @@ bool Start()
         has13.pNext = &hasGpl;
     }
     vkGetPhysicalDeviceFeatures2(g_gpu, &has2);
-    const bool gplOff = Troubleshooting("D3_VULKAN_GPL", "vulkan_gpl") == "0";
+    // NVIDIA cards older than Turing (GTX 10-series Pascal and before) reset ("device lost")
+    // with pipeline libraries on, on ordinary level-geometry draws, and run fine with them off
+    // (issue 169). Turing and later list mesh shaders, which those older cards lack. vulkan_gpl 1
+    // turns libraries back on there; vulkan_gpl 0 turns them off anywhere.
+    const std::string gplSetting = Troubleshooting("D3_VULKAN_GPL", "vulkan_gpl");
+    g_gplOldNvidia = g_gpuProps.vendorID == 0x10DE && !HasExtension(deviceList, VK_NV_MESH_SHADER_EXTENSION_NAME) &&
+                     !HasExtension(deviceList, VK_EXT_MESH_SHADER_EXTENSION_NAME);
+    const bool gplOff = gplSetting == "0" || (g_gplOldNvidia && gplSetting != "1");
     g_gpl = gplListed && hasGpl.graphicsPipelineLibrary && !gplOff;
     want.shaderInt16 = have.shaderInt16;
     want.shaderInt64 = have.shaderInt64;
