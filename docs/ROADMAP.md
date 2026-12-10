@@ -10,7 +10,7 @@ as it is.
 
 Released on 2026-12-10. New since v0.4.39:
 
-- **Two more graphics troubleshooting settings** ([#PRNUM](https://github.com/loremipsum1077/NSD3Recomp/pull/PRNUM),
+- **Two more graphics troubleshooting settings** ([#210](https://github.com/loremipsum1077/NSD3Recomp/pull/210),
   for [#169](https://github.com/loremipsum1077/NSD3Recomp/issues/169)). On GTX 10-series cards the
   graphics card resets on one level-geometry draw, and a run with `vulkan_gpl=0` (no pipeline
   libraries) didn't reset. To find which part of joining libraries is at fault, without turning them
