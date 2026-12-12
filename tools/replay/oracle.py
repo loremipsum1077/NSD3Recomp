@@ -8,6 +8,8 @@ import platform
 import subprocess
 import sys
 
+import affix
+
 # Public build fingerprint from NSDiablo3Decomp README. All offsets below are
 # specific to that ABI; never try them on another build or an unchecked input.
 SHA256 = "b462b3f68d0afc80eb2331b2b18c96a86046ef5a459bedc2439aa7959cfa13c5"
@@ -46,6 +48,7 @@ class Oracle:
         self.load(ELFFile(image))
         with (decomp / "data/2.7.7/functions.csv").open() as f:
             self.symbols = {r["Name"]: int(r["Address"], 16) for r in csv.DictReader(f)}
+        self.affixes = affix.Picker(self, RAM, RNG)
         self.loot_fixture()
         self.sno_fixture()
 
@@ -164,6 +167,8 @@ class Oracle:
                 continue
             if op == "rng":
                 result = self.call("_Z12RandGetDWordR3RNG", RNG)
+            elif op == "affix":
+                result = self.affixes.run(args)
             elif op == "difficulty":
                 result = self.call("_Z21PlayerCanPlayHandicapiiib", *map(int, args))
             elif op == "loot":

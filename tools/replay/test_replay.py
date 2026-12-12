@@ -68,6 +68,41 @@ class SourceTests(unittest.TestCase):
         self.assertNotEqual(draws, self.trace("rng", 0xffffffff))
         self.assertGreater(len(set(draws)), 1)
 
+    def test_affix_selection_and_upgrades(self):
+        commands = list(check.commands("affix", 42))[1:]
+        rows = self.trace("affix")
+        self.assertEqual(len(rows), 331)
+        traces = {}
+        for command, row in zip(commands, rows):
+            traces.setdefault(command.split()[1], []).append(row[:-2])
+        for name in ("empty", "negative", "zero"):
+            self.assertEqual(traces[name], [(-1, 7)])
+        self.assertEqual(traces["singleton"], [(1, 3, 1)])
+        self.assertEqual(traces["skip-zero"], [(2, 2, 1, 2)])
+        self.assertEqual(traces["exhausted"], [(2, 7, 1, 2)])
+        # Output ID may change on uprank; type remains the pre-upgrade type.
+        self.assertEqual(traces["legendary"], [(2, 1, 1, 1)])
+        for name in ("ancient", "primal"):
+            self.assertEqual(traces[name], [(3, 1, 1, 1, 2)])
+        self.assertEqual(traces["missing-upgrade"], [(1, 2, 1, 1)])
+        self.assertEqual(traces["end-of-chain"], [(1, 3, 1, 1, 1)])
+        self.assertEqual(set(traces["player-first"]), {(2, 2, 1, 2)})
+        self.assertEqual(set(traces["player-last"]), {(1, 1, 1)})
+        for name, expected in (("mask", {1, 3}), ("modulo", {1, 2, 3}), ("hireling", {1, 2})):
+            self.assertEqual({r[0] for r in traces[name]}, expected)
+            for picked, kind, *visited in traces[name]:
+                self.assertEqual(kind, picked)
+                self.assertEqual(visited, list(range(1, picked + 1)))
+
+    def test_affix_consumes_one_draw_per_positive_total(self):
+        for seed in (42, 0xffffffff):
+            rows = self.trace("affix", seed)
+            self.assertEqual(len({r[-2:] for r in rows[:3]}), 1)
+            self.assertEqual(rows[0][-2], seed)
+            draws = check.candidate(self.exe, [f"seed {seed}"] + ["rng"] * (len(rows) - 3))
+            self.assertEqual([r[-2:] for r in rows[3:]],
+                             [tuple(map(int, d.split()[1:])) for d in draws])
+
     def test_difficulty(self):
         commands = list(check.commands("difficulty", 42))[1:]
         rows = dict(zip(commands, self.trace("difficulty")))

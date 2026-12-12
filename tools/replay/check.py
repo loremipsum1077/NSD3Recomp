@@ -7,10 +7,11 @@ import subprocess
 import sys
 import tempfile
 
+import affix
 from oracle import Oracle, SHA256
 from source import build
 
-CASES = ("rng", "difficulty", "loot", "sno")
+CASES = ("rng", "difficulty", "loot", "sno", "affix")
 
 
 def particle_key(name):
@@ -28,6 +29,8 @@ def commands(case, seed):
         if selected == "rng":
             for _ in range(64):
                 yield "rng"
+        elif selected == "affix":
+            yield from affix.commands()
         elif selected == "difficulty":
             for level in (1, 59, 60, 69, 70):
                 for rift in [0] + [v for i in range(30, 76, 5) for v in (i - 1, i)]:
@@ -87,7 +90,7 @@ def run(args):
     (out / "decomp.txt").write_text("\n".join(left) + "\n")
     print(f"case={args.case} seed={args.seed} decomp={len(left)} records")
     print("Isolated functions: synthetic actor/time, treasure slots (not spawned items), "
-          "typed SNO maps (not generated registrations), ASCII strings; no game boot.")
+          "synthetic affix lists, typed SNO maps (not generated registrations), ASCII strings; no game boot.")
     if right is not None:
         (out / "switch.txt").write_text("\n".join(right) + "\n")
         print(f"Switch 2.7.7 main.elf SHA-256 {SHA256} (Unicorn dynamic translation), {len(right)} records")
