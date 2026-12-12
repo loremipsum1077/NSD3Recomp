@@ -8,10 +8,11 @@ import sys
 import tempfile
 
 import affix
+import legendary
 from oracle import Oracle, SHA256
 from source import build
 
-CASES = ("rng", "difficulty", "loot", "sno", "ancient", "affix")
+CASES = ("rng", "difficulty", "loot", "sno", "ancient", "legendary", "affix")
 
 
 def particle_key(name):
@@ -83,6 +84,8 @@ def commands(case, seed):
             for _ in range(32):
                 for index in range(16):
                     yield f"loot 30 {index} 100 100"
+        elif selected == "legendary":
+            yield from legendary.commands()
         elif selected == "ancient":
             yield from ancient_commands()
         elif selected == "sno":
@@ -130,8 +133,8 @@ def run(args):
     (out / "inputs.txt").write_text("\n".join(lines) + "\n")
     (out / "decomp.txt").write_text("\n".join(left) + "\n")
     print(f"case={args.case} seed={args.seed} decomp={len(left)} records")
-    print("Isolated functions: synthetic actor/time, item metadata and odds, treasure slots (not spawned items), "
-          "synthetic affix lists, typed SNO maps (not generated registrations), ASCII strings; no game boot.")
+    print("Isolated functions: synthetic actor/time, item metadata and odds, affix lists, treasure slots (not spawned items), "
+          "typed SNO maps (not generated registrations), ASCII strings; no game boot.")
     if right is not None:
         (out / "switch.txt").write_text("\n".join(right) + "\n")
         print(f"Switch 2.7.7 main.elf SHA-256 {SHA256} (Unicorn dynamic translation), {len(right)} records")
