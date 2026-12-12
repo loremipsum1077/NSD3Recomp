@@ -59,8 +59,8 @@ Released on 2026-12-12. New since v0.4.51:
   [#168](https://github.com/loremipsum1077/NSD3Recomp/issues/168)). A new **amiibo** row on Mods:
   Gameplay (off by default) makes a pretend NFC reader, so the Switch edition's Legendary Portal
   Device works: **Loot Goblin** opens a portal to the treasure realm, **Any Figure** summons a
-  champion or rare pack. The game's own cooldowns apply. No amiibo data is read or needed. PS4
-  data has no portal device, so this is Switch only. Thanks to ad001-droid for the request.
+  champion or rare pack. The game's own cooldowns apply. No amiibo data is read or needed. The row also
+  shows with PS4 data, but PS4 data has no portal device, so it only works with Switch data. Thanks to ad001-droid for the request.
 - **Corrupt tooltip** ([#305](https://github.com/loremipsum1077/NSD3Recomp/pull/305), for
   [#218](https://github.com/loremipsum1077/NSD3Recomp/issues/218)). A corrupted legendary's line
   now says the skill's chance (15%) and cooldown (1.5 s). Thanks to okami29200-pixel for the
