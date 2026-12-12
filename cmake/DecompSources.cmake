@@ -720,7 +720,7 @@ d3_patch_source_lines("X/Common/Game.cpp"
     [=[    dwGameClockTime = (uint32)d3_game_clock(dwGameClockTime, sSmoothGameClockTime(dwGameClockTime));]=])
 d3_patch_source_lines("X/Client/CGame.cpp"
     [=[void sClientCheckClock(uint32 uTicksElapsed) {]=]
-    [=[extern "C" void d3_game_clock_check(float, unsigned); void sClientCheckClock(uint32 uTicksElapsed) { d3_game_clock_check(CGameGlobalsGet().flPredictedTimeDeltaDesired - CGameGlobalsGet().flPredictedTimeDeltaCurrent, uTicksElapsed);]=])
+    [=[extern "C" void d3_game_clock_check(float, unsigned); extern "C" int d3_game_pause_snap(void); void sClientCheckClock(uint32 uTicksElapsed) { if (d3_game_pause_snap()) CGameGlobalsGet().flPredictedTimeDeltaCurrent = CGameGlobalsGet().flPredictedTimeDeltaDesired; d3_game_clock_check(CGameGlobalsGet().flPredictedTimeDeltaDesired - CGameGlobalsGet().flPredictedTimeDeltaCurrent, uTicksElapsed);]=])
 # Issue 304: while the main thread is stuck (loading a new area's files), the game's time stops
 # for the client and the in-process server alike, so the world does not race to catch up after
 # the load (src/host/game_pause.cpp). AppIdle tells it each frame whether the client is in a

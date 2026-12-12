@@ -22,6 +22,9 @@ int d3_game_clock_line(char * out, unsigned long size);
 unsigned d3_game_pause_time(unsigned raw);
 void d3_game_pause_frame(unsigned raw, int pausable);
 int d3_game_pause_line(char * out, unsigned long size);
+// Nonzero for a moment after a loading screen lifts in such a game: sClientCheckClock then sets
+// the predicted server time to the server's at once instead of slewing it.
+int d3_game_pause_snap(void);
 
 #ifdef __cplusplus
 }

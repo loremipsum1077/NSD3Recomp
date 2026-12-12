@@ -18,7 +18,14 @@
 // at most kMaxHold of one stall, so a wait on the server that was not foreseen costs at most
 // that long.
 //
-// D3_STALL_PAUSE=0 when starting the game turns it off; D3_STALL_PAUSE=<ms> sets kHoldAfter.
+// A loading screen (entering a game, a waypoint, a town portal) is not paused: the server goes on
+// while it is up, and the client comes out of it up to half a second behind (or, after a change
+// of act, more than a second ahead), which sClientCheckClock would close by running the world
+// fast (or slow) for a second or two. So for kSnapFor after a loading screen lifts in such a
+// game, d3_game_pause_snap has sClientCheckClock set the predicted server time to the server's
+// at once, as it does for a gap over 90 ticks; the loading screen's fade hides the step.
+//
+// D3_STALL_PAUSE=0 when starting the game turns both off; D3_STALL_PAUSE=<ms> sets kHoldAfter.
 #include "host/game_clock.h"
 
 #include <stdio.h>
@@ -30,6 +37,7 @@ namespace {
 
 const unsigned kTicksPerSecond = 3000;              // the game clock's ticks (SigmaGetGameClockTicks)
 const unsigned kMaxHold = 5 * kTicksPerSecond;     // the longest one stall is held
+const unsigned kSnapFor = kTicksPerSecond;          // after a loading screen, the client's clock snaps
 
 unsigned HoldAfter()
 {
@@ -46,6 +54,8 @@ bool g_started = false;
 bool g_pausable = false;    // at the main thread's last frame: a local game, no loading screen
 unsigned g_lastFrame = 0;   // the raw clock at the main thread's last frame
 unsigned g_offset = 0;      // ticks taken out of the game's time so far
+bool g_snapping = false;    // a loading screen lifted less than kSnapFor ago (g_snapFrom)
+unsigned g_snapFrom = 0;
 
 // Frame log counts (since the last d3_game_pause_line).
 unsigned g_pauses = 0;
@@ -100,9 +110,26 @@ extern "C" void d3_game_pause_frame(unsigned raw, int pausable)
             fprintf(stderr, "clock: the world waited %.0f ms for a stalled frame\n", ms);
         }
     }
+    if (pausable && !g_pausable && g_started && HoldAfter() > 0)
+    {
+        g_snapping = true;      // into a local game, or out of a loading screen in one
+        g_snapFrom = raw;
+    }
+    else if (!pausable || raw - g_snapFrom > kSnapFor)
+    {
+        g_snapping = false;
+    }
     g_started = true;
     g_lastFrame = raw;
     g_pausable = pausable != 0;
+}
+
+// sClientCheckClock (patched), the main thread: nonzero when the predicted server time should be
+// set to the server's at once rather than slewed (just after a loading screen in a local game).
+extern "C" int d3_game_pause_snap(void)
+{
+    std::lock_guard<std::mutex> hold(g_lock);
+    return g_snapping ? 1 : 0;
 }
 
 // For the frame log: "; the world waited for 2 stalled frames (1180 ms, longest 1050 ms)", or
