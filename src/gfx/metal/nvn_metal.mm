@@ -4886,6 +4886,23 @@ extern "C" int d3_nvn_metal_start(void)
         {
             return 0;
         }
+#if TARGET_OS_OSX
+        if (const char * iconPath = getenv("D3_APP_ICON"); iconPath && *iconPath)
+        {
+            NSString * path = [NSString stringWithUTF8String:iconPath];
+            if (path)
+            {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    NSImage * icon = [[NSImage alloc] initWithContentsOfFile:path];
+                    if (icon)
+                    {
+                        NSApp.applicationIconImage = icon;
+                        fprintf(stderr, "window: applied the launcher icon to the Dock\n");
+                    }
+                });
+            }
+        }
+#endif
         g_device = MTLCreateSystemDefaultDevice();
         if (!g_device)
         {

@@ -307,6 +307,9 @@ From Terminal you can give the folders yourself:
 
 The game draws with Metal and carries SDL inside it, so nothing else needs installing.
 
+A custom launcher can set `D3_APP_ICON` to the absolute path of a user-supplied image
+(such as an `.icns` or PNG file) to use it as the game's Dock icon.
+
 ## With RecompLauncher
 
 [RecompLauncher](https://recomplauncher.com/game/nsd3recomp) installs and updates releases for
