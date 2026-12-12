@@ -7,6 +7,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     enable_language(OBJC)     # SDL's UIKit code (.m), built here for iOS; else compiled as Objective-C++
 endif()
 
+include(cmake/Glob.cmake)   # d3_glob_escape: globs that work under folders named with [ ]
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -68,7 +69,8 @@ set(D3_LIBCXX_ROOT "${_libcxx_root}" CACHE PATH "LLVM installation providing a s
 # Homebrew keeps the archives in lib/c++/, Debian and Ubuntu in lib/, LLVM's own release
 # (the Linux release's toolchain) in lib/<target>/.
 set(D3_LIBCXX_LIB "")
-file(GLOB _libcxx_target_dirs "${D3_LIBCXX_ROOT}/lib/*-linux-gnu")
+d3_glob_escape(_libcxx_glob "${D3_LIBCXX_ROOT}")
+file(GLOB _libcxx_target_dirs "${_libcxx_glob}/lib/*-linux-gnu")
 foreach(_dir "${D3_LIBCXX_ROOT}/lib/c++" "${D3_LIBCXX_ROOT}/lib" ${_libcxx_target_dirs})
     if(NOT D3_LIBCXX_LIB AND EXISTS "${_dir}/libc++.a")
         set(D3_LIBCXX_LIB "${_dir}")
@@ -140,11 +142,13 @@ include(cmake/DecompSources.cmake)
 # The host program is defined at the end of this file, once every part exists.
 
 # The platform layer: everything that replaces the Switch underneath the game.
-file(GLOB_RECURSE D3_PLATFORM_SOURCES CONFIGURE_DEPENDS
+set(_platform_globs
     src/nn/*.c src/nn/*.cpp src/gfx/*.c src/gfx/*.cpp
     src/libc/*.c src/replace/*.c src/host/unimplemented.c src/host/crash.c src/host/window.cpp src/host/keys.cpp src/host/audio.cpp
     src/host/mod_settings.cpp src/host/startup.cpp src/host/frame_log.cpp src/host/game_clock.cpp src/host/game_pause.cpp src/host/pack.cpp src/host/restart.cpp src/host/tommath_cutoffs.c src/host/touch.cpp src/host/zar.cpp src/host/discord.cpp
     src/gfx/*.mm src/host/android.cpp)
+list(TRANSFORM _platform_globs PREPEND "${D3_GLOB_SOURCE_DIR}/")
+file(GLOB_RECURSE D3_PLATFORM_SOURCES CONFIGURE_DEPENDS ${_platform_globs})
 # The renderer: Metal on macOS, Vulkan elsewhere (src/gfx/vulkan/; it needs only the
 # Vulkan headers, the GPU driver supplies the rest). Without the headers a stand-in with
 # the same entry points leaves the do-nothing driver to run alone (src/gfx/headless/).
@@ -154,7 +158,7 @@ list(FILTER D3_PLATFORM_SOURCES EXCLUDE REGEX "/src/gfx/(metal|headless|vulkan)/
 # Run with SDL_VULKAN_LIBRARY=/opt/homebrew/lib/libvulkan.dylib.
 option(D3_MAC_VULKAN "macOS: draw with the Vulkan renderer through MoltenVK (for testing it)" OFF)
 if(NOT APPLE OR D3_MAC_VULKAN)
-    file(GLOB _vk_headers "${PROJECT_SOURCE_DIR}/build/win-tools/vulkan-headers/*/include")
+    file(GLOB _vk_headers "${D3_GLOB_SOURCE_DIR}/build/win-tools/vulkan-headers/*/include")
     find_path(D3_VULKAN_INCLUDE vulkan/vulkan.h HINTS ${_vk_headers}
         DOC "Folder holding vulkan/vulkan.h (Vulkan-Headers, the Vulkan SDK, or libvulkan-dev)")
 endif()
@@ -314,7 +318,8 @@ if(D3_NO_SWITCH)
 else()
     string(MD5 _ps4_key "${D3_PS4_PACK}|${D3_PS4_DIR}|${D3_SAVE_DIR}")
     set(_ps4_stamp "${CMAKE_BINARY_DIR}/ps4pack-${_ps4_key}.stamp")
-    file(GLOB _ps4_old_stamps "${CMAKE_BINARY_DIR}/ps4pack-*.stamp")
+    d3_glob_escape(_ps4_glob "${CMAKE_BINARY_DIR}")
+    file(GLOB _ps4_old_stamps "${_ps4_glob}/ps4pack-*.stamp")
     list(REMOVE_ITEM _ps4_old_stamps "${_ps4_stamp}")
     if(_ps4_old_stamps)
         file(REMOVE ${_ps4_old_stamps})
@@ -327,7 +332,8 @@ else()
         # Either the game folder holding CPKs/, or a folder holding the base game's and the
         # update's side by side (ps4pack.py reads the base, then the update's archives and patches).
         # A copy kept as a .zar (tools/ps4/zar.py), or a folder holding them, is read in place.
-        file(GLOB _ps4_games "${_ps4_dir}/*/CPKs" "${_ps4_dir}/*.zar")
+        d3_glob_escape(_ps4_glob "${_ps4_dir}")
+        file(GLOB _ps4_games "${_ps4_glob}/*/CPKs" "${_ps4_glob}/*.zar")
         if(NOT EXISTS "${_ps4_dir}/CPKs" AND NOT _ps4_games AND NOT _ps4_dir MATCHES "\\.[zZ][aA][rR]$")
             message(FATAL_ERROR "D3_PS4_PACK needs your PS4 copy in D3_PS4_DIR (or game/ps4): the folder holding CPKs/, or one holding the base game's and the update's folders; ${_ps4_dir} has neither")
         endif()
@@ -501,7 +507,7 @@ elseif(TARGET d3_extracted)
 endif()
 
 # Gap-fillers written against the decomp's own headers (src/replace/README.md).
-file(GLOB D3_REPLACE_SOURCES CONFIGURE_DEPENDS src/replace/*.cc src/replace/*.cpp)
+file(GLOB D3_REPLACE_SOURCES CONFIGURE_DEPENDS "${D3_GLOB_SOURCE_DIR}/src/replace/*.cc" "${D3_GLOB_SOURCE_DIR}/src/replace/*.cpp")
 add_library(d3_replace OBJECT ${D3_REPLACE_SOURCES})
 target_link_libraries(d3_replace PRIVATE d3_decomp_flags)
 set_source_files_properties(src/replace/protobuf_field_skipper.cc PROPERTIES COMPILE_OPTIONS -funsigned-char)   # protobuf's setting
@@ -512,10 +518,11 @@ set_source_files_properties(src/replace/protobuf_field_skipper.cc PROPERTIES COM
 # which everything but the FMOD functions is local, so the copy does not collide
 # with the one the game itself links for its videos.
 set(_d3_ogg "${D3_DECOMP_ROOT}/src/Contrib/Contrib/OggVorbis")
-file(GLOB D3_SOUND_VORBIS CONFIGURE_DEPENDS "${_d3_ogg}/libogg/src/*.c" "${_d3_ogg}/libvorbis/lib/*.c")
+d3_glob_escape(_d3_ogg_glob "${_d3_ogg}")
+file(GLOB D3_SOUND_VORBIS CONFIGURE_DEPENDS "${_d3_ogg_glob}/libogg/src/*.c" "${_d3_ogg_glob}/libvorbis/lib/*.c")
 # The PS4's sound banks are ATRAC9, decoded with LibAtrac9 (MIT; src/audio/libatrac9), kept
 # private with the rest of the sound code.
-file(GLOB D3_SOUND_ATRAC9 CONFIGURE_DEPENDS src/audio/libatrac9/*.c)
+file(GLOB D3_SOUND_ATRAC9 CONFIGURE_DEPENDS "${D3_GLOB_SOURCE_DIR}/src/audio/libatrac9/*.c")
 add_library(d3_sound OBJECT src/audio/fmod_host.cpp src/audio/atrac9_bank.cpp src/audio/sound_effects.cpp src/audio/ogg_alloc.c ${D3_SOUND_VORBIS}
     ${D3_SOUND_ATRAC9})
 target_link_libraries(d3_sound PRIVATE d3_decomp_flags)

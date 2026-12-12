@@ -88,7 +88,8 @@ elseif(EXISTS "${_desktop_manifest}")
     message(FATAL_ERROR "Desktop-generated inputs require -DD3_NO_SWITCH=ON or a separate decomp worktree")
 endif()
 
-file(GLOB _pb "${D3_DECOMP_ROOT}/src/X/Common/Protobuf/*.pb.cc")
+d3_glob_escape(_pb_glob "${D3_DECOMP_ROOT}")
+file(GLOB _pb "${_pb_glob}/src/X/Common/Protobuf/*.pb.cc")
 if(NOT _pb OR NOT IS_DIRECTORY "${D3_DECOMP_ROOT}/src/X/Common/generated-game-data")
     message(FATAL_ERROR "The decomp at ${D3_DECOMP_ROOT} has no generated game bindings. Run, in that checkout:\n"
         "  python3 tools/bootstrap_game_data.py <your game dump> --build-protoc\n"
