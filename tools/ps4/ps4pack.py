@@ -511,6 +511,20 @@ def _swizzle_map(row_bytes, rows, base_rows=None):
     return idx, size
 
 
+def _old_block_height(rows):
+    """The block height texture.py gave a level before the issue 231 fix (0dc4da3): from the
+    level's own rows alone. Packs made before it have textures laid out this way."""
+    bh = 16
+    while bh > 1 and T._align(rows, 8) <= 8 * bh // 2:
+        bh //= 2
+    return bh
+
+
+# Set by package() when a level it lays out gets another block height than _old_block_height:
+# the texture a pack made before the issue 231 fix has in the wrong layout (--relayout).
+RELAID = [False]
+
+
 def swizzle(plain, row_bytes, rows, base_rows=None, _slow=T.swizzle):
     """texture.swizzle, with numpy (the same bytes; rows of 8 bytes go the slow way)."""
     if row_bytes % 16:
@@ -650,7 +664,10 @@ def package(fmt, width, height, levels, depth=1, faces=None):
             if depth > 1:
                 data += swizzle3d(plain, w * bb, h, depth)
             else:
-                data += swizzle(plain, (w + dim - 1) // dim * bb, (h + dim - 1) // dim, (height + dim - 1) // dim)
+                rows, base_rows = (h + dim - 1) // dim, (height + dim - 1) // dim
+                if T._block_height(rows, base_rows) != _old_block_height(rows):
+                    RELAID[0] = True
+                data += swizzle(plain, (w + dim - 1) // dim * bb, rows, base_rows)
         if f == 0:
             stride = len(data)
     levels = faces[0] if faces else levels
@@ -796,10 +813,11 @@ def convert_texture_ps4(p, header):
     return bytes(d), '%dx%d' % (w, h)
 
 
-def build_all_textures(arc, ps4, romfs, out, write, log, locale):
-    """Every PS4 texture, for the PS4-only route: each from the PS4's own file."""
+def build_all_textures(arc, ps4, romfs, out, write, log, locale, relaid_only=False):
+    """Every PS4 texture, for the PS4-only route: each from the PS4's own file. relaid_only:
+    only those whose layout the issue 231 fix changed (--relayout); the rest stay as they are."""
     nx, ps = sno_files(arc, ps4, romfs, locale)
-    done = skipped = 0
+    done = skipped = same = 0
     reasons = {}
     keys = sorted(k for k in ps if k.startswith('textures\\'))
     tick = counter('textures', len(keys))
@@ -809,7 +827,11 @@ def build_all_textures(arc, ps4, romfs, out, write, log, locale):
         if len(p) < B + 0x38 or p[:4] != b'\xef\xbe\xad\xde':
             d, why = None, 'not a texture file'
         else:
+            RELAID[0] = False
             d, why = convert_texture_ps4(p, switch_header(arc, nx, k, 'textures\\', ps))
+            if relaid_only and d is not None and not RELAID[0]:
+                same += 1
+                continue
         log.write('%s %s\n' % (ps[k][1], why))
         if d is None:
             skipped += 1
@@ -817,8 +839,19 @@ def build_all_textures(arc, ps4, romfs, out, write, log, locale):
             continue
         if write(loose_name(ps[k][1], struct.unpack_from('<i', d, B)[0]), d):
             done += 1
-    print('all textures: %d written, %d left out (%s)' % (
-        done, skipped, ', '.join('%s %d' % kv for kv in sorted(reasons.items(), key=lambda kv: -kv[1]))))
+    print('%s: %d written, %d left out (%s)%s' % (
+        'textures laid out again' if relaid_only else 'all textures', done, skipped,
+        ', '.join('%s %d' % kv for kv in sorted(reasons.items(), key=lambda kv: -kv[1])),
+        ', %d unchanged' % same if relaid_only else ''))
+    with open(os.path.join(out, TEXTURES_STAMP), 'w') as f:
+        f.write('%d\n' % TEXTURES_VERSION)
+
+
+# Raised when build_all_textures lays textures out anew: a setup then converts again those a
+# pack made before it has in the old layout (tools/mods.py, update_pack). 2: the first level's
+# block height (issue 231, 0dc4da3); --relayout rewrites the 36 textures it changed.
+TEXTURES_VERSION = 2
+TEXTURES_STAMP = 'textures_version.txt'   # in the pack's folder (not in its archive)
 
 # Files in the PS4's archives that its file list (CoreTOC.dat) leaves out, which the game can
 # use: the Xbox One's sheet of button pictures, which the Controller Icons mod shows for the
@@ -1945,6 +1978,9 @@ def main():
     ap.add_argument('--sound', action='store_true', help='the cutscenes\' 5.1 sound')
     ap.add_argument('--all-textures', action='store_true',
                     help='every texture, each from the PS4\'s own file, in place of --textures (PS4-only route)')
+    ap.add_argument('--relayout', action='store_true',
+                    help='with --no-switch: convert again only the textures a pack made before the issue 231 fix '
+                         'has in the old layout (dark blocks on the ground); the others stay')
     ap.add_argument('--index', action='store_true',
                     help='index.txt, naming the pack\'s files the game\'s list leaves out (the Xbox One button '
                          'pictures); written with --all-textures too (PS4-only route)')
@@ -1988,9 +2024,11 @@ def main():
     if a.drop:
         drop(out, a.drop)
         return
-    if not (a.textures or a.all_textures or a.index or a.video or a.sound or a.fonts or a.strings or a.data or a.ui or a.materials or a.particles or a.models or a.soundbanks or a.shaders):
+    if not (a.textures or a.all_textures or a.relayout or a.index or a.video or a.sound or a.fonts or a.strings or a.data or a.ui or a.materials or a.particles or a.models or a.soundbanks or a.shaders):
         ap.error('choose at least one of --textures, --all-textures, --index, --video, --sound, --fonts, --strings, --data, --ui, --materials, --particles, '
                  '--models, --soundbanks, --shaders')
+    if a.relayout and not a.no_switch:
+        ap.error('--relayout is for a pack made with --no-switch')
     if (a.particles or a.models) and not os.path.exists(a.types):
         ap.error('--particles and --models need the 2.7.7 type tables, %s: run a build with D3_MOD_LOOSE_FILES=1 and '
                  'D3_DUMP_TYPES=%s' % (a.types, a.types))
@@ -2066,7 +2104,7 @@ def main():
         files.update(written)
         if archive is not None:
             archive.close()
-        save_manifest(files, clean - set(written.values()))
+        save_manifest(files, clean - (set(written.values()) - ({'textures'} if a.relayout and not a.all_textures else set())))
         raise
     # Files an earlier run of a part run again wrote and this one did not (left out this time);
     # the other parts' files stay.
@@ -2074,6 +2112,8 @@ def main():
         ('textures', a.textures or a.all_textures), ('index', NO_SWITCH and (a.all_textures or a.index)), ('fonts', a.fonts), ('strings', a.strings), ('data', a.data), ('ui', a.ui), ('materials', a.materials),
         ('particles', a.particles), ('models', a.models), ('shaders', a.shaders), ('soundbanks', a.soundbanks),
         ('cutscenes', a.video or a.sound)) if on}
+    if a.relayout and not a.all_textures:
+        ran.discard('textures')     # it rewrote some textures: the others stay the pack's
     delete(out, sorted(rel for rel, p in mine.items() if rel not in written and p in ran), archive)
     if archive is not None:
         archive.close()
@@ -2095,9 +2135,9 @@ def build_parts(a, arc, ps4, romfs, out, write, part):
     # Appended to: a later run of one part (setup converting the voices again) keeps the first's.
     with open(os.path.join(out, 'ps4pack_log.txt'), 'a') as log:
         log.write('# ps4pack.py %s\n' % time.strftime('%Y-%m-%d %H:%M:%S'))
-        if a.all_textures:
+        if a.all_textures or a.relayout:
             part[0] = 'textures'
-            build_all_textures(arc, ps4, romfs, out, write, log, a.locale)
+            build_all_textures(arc, ps4, romfs, out, write, log, a.locale, relaid_only=not a.all_textures)
         elif a.textures:
             part[0] = 'textures'
             build_textures(arc, ps4, romfs, out, write, log)
