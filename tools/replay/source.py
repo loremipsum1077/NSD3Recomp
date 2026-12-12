@@ -35,6 +35,8 @@ def generate(decomp):
         "static_assert(HC_NUM_HANDICAP_LEVELS == 20);",
         block(player, r"bool PlayerCanPlayHandicap\("),
         enum,
+        '#include "ancient.hpp"',
+        block(loot, r"void LootRollForAncientLegendary\("),
         block(loot, r"struct CatchupTreasureClass "),
         block(loot, r"static const CatchupTreasureClass ctCatchupTreasureClasses\["),
         next(line for line in loot.splitlines() if line.startswith("static const int32 scgNumCatchupTreasureClasses =")),
