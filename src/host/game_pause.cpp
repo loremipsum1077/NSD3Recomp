@@ -13,8 +13,10 @@
 // the main thread comes back, so the client and the server both see a short step (at most
 // kHoldAfter) and carry on at normal speed. Monsters do not act while the picture is stuck.
 // Only while the client is in a game with no loading screen up (a loading screen's waits may
-// need the server to go on), and for at most kMaxHold of one stall, so a wait on the server
-// that was not foreseen costs at most that long.
+// need the server to go on) and every player in it is on this machine (a single player game is
+// hosted as a network game; with a player from elsewhere the server's time must go on), and for
+// at most kMaxHold of one stall, so a wait on the server that was not foreseen costs at most
+// that long.
 //
 // D3_STALL_PAUSE=0 when starting the game turns it off; D3_STALL_PAUSE=<ms> sets kHoldAfter.
 #include "host/game_clock.h"
