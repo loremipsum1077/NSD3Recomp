@@ -743,7 +743,20 @@ def update_pack(pack, folders, archive, voices=None):
         # A pack made before index.txt: name the files the game's list leaves out (quick).
         run(copy + ["--index"])
     sys.path.insert(0, str(ROOT / "tools" / "ps4"))
-    from ps4pack import SHADERS_STAMP, SHADERS_VERSION
+    from ps4pack import SHADERS_STAMP, SHADERS_VERSION, TEXTURES_STAMP, TEXTURES_VERSION
+    try:
+        version = int((pack / TEXTURES_STAMP).read_text())
+    except (OSError, ValueError):
+        version = 1
+    if version < TEXTURES_VERSION and "textures" in pack_parts(pack):
+        # Packs made before the issue 231 fix have 36 textures (lightmaps, such as the Northern
+        # Highlands' and the Desolate Sands') in the old layout: dark blocks on the ground.
+        say("PS4 files: converting some textures again, a fix for dark patches on the ground (a few minutes).")
+        command = copy + ["--relayout"]
+        if archive or (pack / "data.d3pack").exists():
+            command.append("--archive")
+        if not run(command):
+            say("The textures could not be converted again: see the messages above. The game still plays.")
     programs = PS4_WORK / "programs"
     try:
         version = int((programs / SHADERS_STAMP).read_text())
