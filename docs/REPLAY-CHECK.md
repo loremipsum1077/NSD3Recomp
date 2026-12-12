@@ -1,6 +1,6 @@
 # Replay check
 
-Compare one function at a time, without a game boot, graphics, network or saves.
+Compare a function or bounded call sequence, without a game boot, graphics, network or saves.
 The host side compiles the current C++ definitions and their tables from a trusted
 NSDiablo3Decomp checkout. The reference side runs the original Switch 2.7.7
 AArch64 instructions from **your own** main.elf using Unicorn's dynamic
@@ -29,7 +29,7 @@ the public 2.7.7 fingerprint in the Decomp README; the ABI offsets are not
 portable to other versions. On Apple silicon Unicorn needs the OS cache-size
 query to work. If a sandbox blocks it, use a regular local terminal.
 
-`--case` accepts `rng`, `difficulty`, `loot`, `sno`, `ancient`, `legendary`, `affix` or `all` (default). The
+`--case` accepts `rng`, `difficulty`, `loot`, `sno`, `ancient`, `legendary`, `affix`, `drop` or `all` (default). The
 unsigned 32-bit seed accepts decimal or hex and resets **before each case**.
 `inputs.txt` includes the seed and fixture registrations. `decomp.txt` and
 `switch.txt` each contain one line per call: request, arrow, observed result,
@@ -50,6 +50,7 @@ failure or unsupported ELF is never counted as a pass.
 | sno | 12 | SNOFileLookupGUID on synthetic Actor and Particle maps. Distinguishes G_GoldPickup from G_Gold_Pickup (#144), wrong groups, case changes and misses. A separate source-only test checks the actual desktop registration generator with both names present. |
 | ancient | 213 | LootRollForAncientLegendary: 21 eligibility and reward scenarios, then 64 rounds of three seeded Ancient/Primal roll scenarios. Checks item rank, account binding, reward flag and RNG state. |
 | legendary | 278 | sPickLegendary: 22 boundary scenarios and 64 rounds of four weighted catalogs. Both implementations run the preliminary filter, class weighting, compact candidate list, weighted draw and seasonal receipt. |
+| drop | 520 | LootDropCatchupLoot: eight progression and boundary calls, then 32 passes over 16 boost slots. Compares selection, level, class targeting and the spawn request through the subsequent timer and index writes. |
 
 For loot the harness provides one actor, level/index/cooldown attributes, a clock
 and a pointer to the seeded RNG. GlobalSNOGet returns the selected **slot**;
@@ -105,6 +106,30 @@ records a matching seasonal drop, **not** whether real content is unlocked.
 It does not connect the catch-up roll to a real catalog, generate stats or
 call the Ancient roll. See `legendary.hpp` and `legendary.py` for these limits.
 
+### Catch-up drop sequence
+
+Run with `--case drop`. Both sides call the single-player `LootDropCatchupLoot`
+body, not a script that merely joins separate rolls. The nested catch-up
+selector, `ItemGetValidTargetedClass` and `ItemGetRandomEligibleClass` execute
+on both sides. A synthetic victim supplies the input level. The game caps it
+to the player level. The real roll selects a treasure slot; **the contents
+of that slot are not generated**. We intercept `LootGetLootSpecifiers` with
+failure, empty success, or up to four synthetic items. Their rules exercise
+the desired class, a follower, a three-class fallback and no eligible class.
+Pre-spawn modification and world creation are intercepted, not executed.
+This tests routing and progression, not actual treasure tables, live drops
+or balance.
+
+Inputs: hero level, boost index (-1 keeps the previous hero state), deadline,
+current tick, victim level, class, specifier count (-1 fails), event number.
+After the arrow: slot and capped level (-1 if not reached), pre-spawn and
+spawn request counts, event (-1 if not sent), updated boost index and unsigned
+deadline, callback order (1 modify, 2 spawn, 3 deadline, 4 index), four
+player/follower class pairs (unused positions are zero), RNG seed and carry.
+The opening sequence checks failed generation, immediate retry, one tick
+before and at cooldown expiry, and 32-bit timer rollover. Successful generation
+with an empty list still requests spawning and advances the boost counter.
+
 ## Source-only checks and CI
 
 ```sh
@@ -115,7 +140,7 @@ python3 -B -m unittest discover -s tools/replay -v
 ```
 
 The GitHub Actions job pins the public Decomp source revision, compiles and
-exercises the seven C++ fixtures and tests the comparator and failure modes.
+exercises the eight C++ fixtures and tests the comparator and failure modes.
 It requires neither Unicorn nor player data, uploads nothing and **does not**
 establish console parity. Run the local comparison against the Decomp revision
 under review. Record the two source revisions, seed, case, counts and exit code

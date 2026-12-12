@@ -16,7 +16,7 @@ import check
 class CheckTests(unittest.TestCase):
     def test_all_cases_and_fixture_counts(self):
         expected = {"rng": 64, "difficulty": 4200, "loot": 515, "sno": 12,
-                    "ancient": 213, "legendary": 278, "affix": 331}
+                    "ancient": 213, "legendary": 278, "affix": 331, "drop": 520}
         self.assertEqual(set(check.CASES), set(expected))
         for seed in (42, 0xffffffff):
             counts = Counter(line.split()[0] for line in check.commands("all", seed))
@@ -24,6 +24,12 @@ class CheckTests(unittest.TestCase):
             self.assertEqual(counts.pop("register"), 3)
 
             self.assertEqual(dict(counts), expected)
+
+    def test_all_includes_drop_once(self):
+        for seed in (42, 0xffffffff):
+            calls = [line for line in check.commands("all", seed) if line.startswith("drop ")]
+            self.assertEqual(calls, list(check.commands("drop", seed))[1:])
+            self.assertEqual(len(calls), 520)
 
     def test_first_difference_and_truncation(self):
         self.assertIsNone(check.difference(["one"], ["one"]))
@@ -198,6 +204,45 @@ class SourceTests(unittest.TestCase):
             for r in samples:
                 self.assertEqual(r[2:-2], weights)
                 self.assertEqual(r[1], int(offset == 0 and r[0] == 3))
+
+    def test_drop_progression_and_boundaries(self):
+        rows = self.trace("drop")
+        self.assertEqual(len(rows), 520)
+        self.assertTrue(all(r[:5] == (-1, -1, 0, 0, -1) for r in rows[:3]))
+        # Failed generation keeps the old deadline and permits an immediate retry.
+        self.assertGreaterEqual(rows[3][0], 0)
+        self.assertEqual(rows[3][1:8], (30, 0, 0, -1, 0, 100, 0))
+        self.assertEqual(rows[4][0], rows[3][0])
+        self.assertEqual(rows[4][1:8], (30, 1, 1, 5, 1, 3700, 1234))
+        self.assertEqual(rows[5][:8], (-1, -1, 0, 0, -1, 1, 3700, 0))
+        # Even an empty successful result requests spawning and advances the slot.
+        self.assertEqual(rows[6][1:8], (10, 1, 1, 7, 2, 7300, 1234))
+        self.assertEqual(rows[7][6], 3594)  # uint32 timer rollover
+        self.assertEqual(len({r[-2:] for r in rows[:4]}), 1)
+        self.assertEqual(rows[4][-2:], self.trace("rng")[0][-2:])
+        self.assertEqual(len({r[-2:] for r in rows[4:8]}), 1)
+
+    def test_drop_targeting(self):
+        for seed in (42, 0xffffffff):
+            rows = self.trace("drop", seed)[8:]
+            picked = set()
+            missed = 0
+            for i, row in enumerate(rows):
+                cls, index = (i // 16) % 7, i % 16
+                if row[0] == -1:
+                    missed += 1
+                    self.assertGreaterEqual(index, 2)
+                    self.assertEqual(row[2:8], (0, 0, -1, index, 10, 0))
+                    continue
+                self.assertEqual(row[1:6], (70, 1, 1, i + 1000, index + 1))
+                self.assertEqual(row[7:12], (1234, cls, 0, -1, 2))
+                self.assertEqual(row[13:16], (0, -1, 0))
+                if cls in (0, 2, 5):
+                    self.assertEqual(row[12], cls)
+                else:
+                    picked.add(row[12])
+            self.assertEqual(picked, {0, 2, 5})
+            self.assertGreater(missed, 0)
 
     def test_typed_sno(self):
         self.assertEqual([r[0] for r in self.trace("sno")],

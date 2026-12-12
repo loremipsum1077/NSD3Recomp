@@ -25,8 +25,13 @@ enum Attr { ATTRIBUTE_LEVEL, ATTRIBUTE_BOOST_TREASURE_CLASS_INDEX,
             ATTRIBUTE_RECEIVED_SEASONAL_LEGENDARY };
 struct ActorCommonData {
     int values[6];
-    int id;
-    void AttributesSetInt(Attr key, int value) { values[key] = value; }
+    int id = 0;
+    int order = 0;
+    void AttributesSetInt(Attr key, int value) {
+        if (key == ATTRIBUTE_BOOST_TREASURE_CLASS_NEXT_TIME || key == ATTRIBUTE_BOOST_TREASURE_CLASS_INDEX)
+            order = 10 * order + (key == ATTRIBUTE_BOOST_TREASURE_CLASS_NEXT_TIME ? 3 : 4);
+        values[key] = value;
+    }
     int AttributesGetInt(Attr key) const { return values[key]; }
 };
 static ActorCommonData actor;

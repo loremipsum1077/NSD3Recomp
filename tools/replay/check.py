@@ -7,12 +7,13 @@ import subprocess
 import sys
 import tempfile
 
+import drop
 import affix
 import legendary
 from oracle import Oracle, SHA256
 from source import build
 
-CASES = ("rng", "difficulty", "loot", "sno", "ancient", "legendary", "affix")
+CASES = ("rng", "difficulty", "loot", "sno", "ancient", "legendary", "affix", "drop")
 
 
 def particle_key(name):
@@ -88,6 +89,8 @@ def commands(case, seed):
             yield from legendary.commands()
         elif selected == "ancient":
             yield from ancient_commands()
+        elif selected == "drop":
+            yield from drop.commands()
         elif selected == "sno":
             yield f"register 27 101 {particle_key('G_GoldPickup')}"
             yield f"register 27 102 {particle_key('G_Gold_Pickup')}"

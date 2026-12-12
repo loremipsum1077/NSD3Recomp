@@ -10,6 +10,7 @@ import sys
 
 import affix
 import legendary
+import drop
 
 # Public build fingerprint from NSDiablo3Decomp README. All offsets below are
 # specific to that ABI; never try them on another build or an unchecked input.
@@ -69,6 +70,16 @@ class Oracle:
 
         self.hook(self.symbols["_Z15SGameGlobalsGetv"], lambda: RNG - 0x1c8, 0)
         self.hook(self.symbols["_Z7GBLockRRK8GBHandleRPK21GameBalanceDefinitionRKi"], lock, 2)
+        self.catchup = drop.Catchup(self, RAM, PLAYER)
+
+        def has_label(item, label):
+            if self.case == "drop":
+                return item == 2 and label == 88
+            if self.case == "legendary":
+                return item == label
+            raise ValueError("unexpected label request")
+
+        self.hook(self.symbols["_Z12ItemHasLabelii"], has_label, 2)
 
     def load(self, elf):
         for s in elf.iter_segments():
@@ -139,6 +150,8 @@ class Oracle:
 
         def set_attr(actor, key, value):
             attr = c_int32(key).value
+            if self.case == "drop":
+                return self.catchup.set_attr(actor, key, value)
             if actor != RAM + 0x8000 or attr not in self.attributes or attr not in (RECEIVED, SEASONAL_ITEM):
                 raise ValueError("unexpected player attribute write")
             self.attributes[attr] = value
@@ -229,6 +242,7 @@ class Oracle:
     def run(self, lines):
         for line in lines:
             op, *args = line.split()
+            self.case = op
             if op == "seed":
                 self.call("_Z20RandSetSeed_InternalR3RNGj", RNG, int(args[0]))
                 continue
@@ -249,6 +263,8 @@ class Oracle:
                 result = self.picker.run(args, SEASONAL_ITEM)
             elif op == "ancient":
                 result = self.ancient(args)
+            elif op == "drop":
+                result = self.catchup.run(args)
             elif op == "sno":
                 self.cpu.mem_write(NAME, args[1].encode("ascii") + b"\0")
                 result = c_int32(self.call("_Z17SNOFileLookupGUIDiPKc", int(args[0]), NAME)).value

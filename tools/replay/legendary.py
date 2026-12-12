@@ -80,7 +80,6 @@ class Picker:
         service("_Z22SGameGetGameCommonDatav", lambda: common)
         service("_ZN13OnlineService21GetServerContentFlagsEv", lambda: 2)
         service("_Z20GameGetCurrentSeasonv", lambda: self.season)
-        service("_Z12ItemHasLabelii", lambda item, label: item == label, 2)
         service("_Z20ACDIsInTieredLootRunRK15ActorCommonData", lambda: 0)
         service("sub_7100897970", lambda: 1)
         service("_ZN7Console6Online20GetGBIDBlacklistDataEiPj", lambda: 0)
