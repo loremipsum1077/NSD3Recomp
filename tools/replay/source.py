@@ -18,6 +18,7 @@ def generate(decomp):
     common = src / "X/Common"
     player = (common / "Player.cpp").read_text()
     loot = (src / "X/Server/Loot/Loot.cpp").read_text()
+    items = (common / "Items.cpp").read_text()
     sno = (common / "SNO/SNOFiles.cpp").read_text()
     archive = (common / "Console/IO/ConsoleIO_Archive.cpp").read_text()
     hashes = (src / "BlizzardCore/Source/Packages/Util/Package_Util.cpp").read_text()
@@ -57,6 +58,13 @@ def generate(decomp):
         next(line for line in loot.splitlines() if line.startswith("static const int32 scgNumCatchupTreasureClasses =")),
         "static_assert(sizeof(ctCatchupTreasureClasses)/sizeof(*ctCatchupTreasureClasses) == 16);",
         block(loot, r"SNO LootGetCatchupLootTreasureClass\("),
+        '#include "drop.hpp"',
+        "namespace drop {",
+        block(items, r"PlayerClass ItemGetRandomEligibleClass\("),
+        block(items, r"void ItemGetValidTargetedClass\("),
+        block(loot, r"void LootSpecifier::FillInTargetedClass\("),
+        block(loot, r"void LootDropCatchupLoot\(ActorCommonData & tACDVictim, Player \*"),
+        "}",
         "namespace Blizzard { namespace Util {",
         block(hashes, r"namespace DefaultHashValues "),
         block(hashes, r"uint64 Hash64More\("),

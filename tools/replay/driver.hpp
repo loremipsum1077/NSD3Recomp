@@ -72,6 +72,22 @@ int main() {
             LootRollForAncientLegendary(item, looter);
             std::cout << item.eAncientRank << " " << item.fAccountBound << " "
                       << actor.values[ATTRIBUTE_TIERED_RIFT_PRIMAL_RECEIVED];
+        } else if (op == "drop") {
+            auto& s = drop::state;
+            s = {};
+            s.slot = s.level = s.event = -1;
+            int event;
+            if (!(std::cin >> a >> b >> c >> now >> s.victimLevel >> s.playerClass >> s.count >> event)
+                || b < -1 || s.count < -1 || s.count > 4) return 2;
+            if (b >= 0) actor = {{a, b, c}};
+            actor.order = 0;
+            Player player{0};
+            ActorCommonData victim{};
+            drop::LootDropCatchupLoot(victim, &player, event);
+            std::cout << s.slot << " " << s.level << " " << s.modified << " " << s.spawned
+                      << " " << s.event << " " << actor.values[1] << " " << uint32(actor.values[2]);
+            std::cout << " " << actor.order;
+            for (auto& pair : s.targets) std::cout << " " << pair[0] << " " << pair[1];
         } else if (op == "sno") {
             std::string name;
             if (!(std::cin >> a >> name) || (a != 27 && a != 1)) return 2;
