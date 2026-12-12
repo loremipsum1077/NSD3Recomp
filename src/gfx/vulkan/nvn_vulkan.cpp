@@ -1613,16 +1613,30 @@ size_t TileOffset(size_t x, size_t y)
     return ((x % 64) / 32) * 256 + ((y % 8) / 2) * 64 + ((x % 32) / 16) * 32 + (y % 2) * 16 + (x % 16);
 }
 
+// A row's 64 bytes in one GOB are four 16-byte pieces at fixed places (TileOffset): they are
+// copied as such, and only a row's last partial GOB piece by piece (issue 304: about three times
+// as fast as working out each piece's place).
 void Deswizzle(const uint8_t * src, uint8_t * dst, size_t rowBytes, size_t rows, size_t baseRows)
 {
     size_t blockHeight = BlockLinearBlockHeight(rows, baseRows);
     size_t tilesAcross = AlignUp(rowBytes, 64) / 64;
     size_t blockBytes = 512 * blockHeight;
+    const size_t whole = rowBytes / 64 * 64;
     for (size_t y = 0; y < rows; y++)
     {
         size_t tileRow = y / 8;
         size_t rowBase = (tileRow / blockHeight) * tilesAcross * blockBytes + (tileRow % blockHeight) * 512;
-        for (size_t x = 0; x < rowBytes; x += 16)
+        const uint8_t * in = src + rowBase + TileOffset(0, y);
+        uint8_t * out = dst + y * rowBytes;
+        size_t x = 0;
+        for (; x < whole; x += 64, in += blockBytes, out += 64)
+        {
+            memcpy(out, in, 16);
+            memcpy(out + 16, in + 32, 16);
+            memcpy(out + 32, in + 256, 16);
+            memcpy(out + 48, in + 288, 16);
+        }
+        for (; x < rowBytes; x += 16)
         {
             size_t n = rowBytes - x < 16 ? rowBytes - x : 16;
             memcpy(dst + y * rowBytes + x, src + rowBase + (x / 64) * blockBytes + TileOffset(x, y), n);
@@ -1660,6 +1674,9 @@ void Deswizzle3D(const uint8_t * src, uint8_t * dst, size_t rowBytes, size_t row
 // Copies plain rows into one level (and layer) of an image, through the upload ring.
 void UploadLevel(Image * im, int level, int layer, int w, int h, int d, const void * plain, size_t bytes, size_t rowBytes,
                  size_t rows, const FormatInfo & f);
+// The same for rows already in the upload ring, at <offset> in <buffer>.
+void UploadLevelFromRing(Image * im, int level, int layer, int w, int h, int d, VkBuffer buffer, VkDeviceSize offset,
+                         size_t rowBytes, size_t rows, const FormatInfo & f);
 
 #ifdef D3_BC_DECODE
 // Decodes rows of BC blocks into texels of DecodedFormat (4x4 per block, the last blocks'
@@ -1716,6 +1733,12 @@ void UploadLevel(Image * im, int level, int layer, int w, int h, int d, const vo
         return;
     }
     memcpy(at, plain, bytes);
+    UploadLevelFromRing(im, level, layer, w, h, d, buffer, offset, rowBytes, rows, f);
+}
+
+void UploadLevelFromRing(Image * im, int level, int layer, int w, int h, int d, VkBuffer buffer, VkDeviceSize offset,
+                         size_t rowBytes, size_t rows, const FormatInfo & f)
+{
     VkBufferImageCopy c = {};
     c.bufferOffset = offset;
     // Rows given in texels (or block columns times 4 for compressed formats).
@@ -1768,6 +1791,11 @@ void TextureFlushTexels(TextureState * t, const void * view, const void * region
     }
     int faces = t->desc.target == 8 ? 6 : 1;
     std::vector<uint8_t> plain;
+#ifdef D3_BC_DECODE
+    const bool direct = !(f.block && g_decodeBC);    // decoded first otherwise (UploadDecoded)
+#else
+    const bool direct = true;
+#endif
     for (int face = 0; face < faces; face++)
     {
         for (int level = 0; level < t->desc.levels; level++)
@@ -1776,9 +1804,25 @@ void TextureFlushTexels(TextureState * t, const void * view, const void * region
             int h = t->desc.height >> level ? t->desc.height >> level : 1;
             size_t rowBytes = f.block ? (static_cast<size_t>(w) + 3) / 4 * f.bytes : static_cast<size_t>(w) * f.bytes;
             size_t rows = f.block ? (static_cast<size_t>(h) + 3) / 4 : static_cast<size_t>(h);
-            plain.resize(rowBytes * rows);
-            Deswizzle(src, plain.data(), rowBytes, rows, f.block ? (static_cast<size_t>(t->desc.height) + 3) / 4 : static_cast<size_t>(t->desc.height));
-            UploadLevel(im, level, face, w, h, 1, plain.data(), plain.size(), rowBytes, rows, f);
+            const size_t baseRows = f.block ? (static_cast<size_t>(t->desc.height) + 3) / 4 : static_cast<size_t>(t->desc.height);
+            if (direct)
+            {
+                // Straight into the upload ring: no copy between, and no buffer from the game's
+                // heap (operator new is the game's), for each level of each texture (issue 304).
+                VkBuffer buffer;
+                VkDeviceSize offset;
+                if (uint8_t * at = Cur().uploadRing.Take(rowBytes * rows, 16, &buffer, &offset))
+                {
+                    Deswizzle(src, at, rowBytes, rows, baseRows);
+                    UploadLevelFromRing(im, level, face, w, h, 1, buffer, offset, rowBytes, rows, f);
+                }
+            }
+            else
+            {
+                plain.resize(rowBytes * rows);
+                Deswizzle(src, plain.data(), rowBytes, rows, baseRows);
+                UploadLevel(im, level, face, w, h, 1, plain.data(), plain.size(), rowBytes, rows, f);
+            }
             src += LevelSize(f, w, h, 1, t->desc.height);
         }
     }
