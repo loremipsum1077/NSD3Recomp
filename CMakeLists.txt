@@ -143,7 +143,7 @@ include(cmake/DecompSources.cmake)
 file(GLOB_RECURSE D3_PLATFORM_SOURCES CONFIGURE_DEPENDS
     src/nn/*.c src/nn/*.cpp src/gfx/*.c src/gfx/*.cpp
     src/libc/*.c src/replace/*.c src/host/unimplemented.c src/host/crash.c src/host/window.cpp src/host/keys.cpp src/host/audio.cpp
-    src/host/mod_settings.cpp src/host/startup.cpp src/host/frame_log.cpp src/host/game_clock.cpp src/host/pack.cpp src/host/restart.cpp src/host/tommath_cutoffs.c src/host/touch.cpp src/host/zar.cpp src/host/discord.cpp
+    src/host/mod_settings.cpp src/host/startup.cpp src/host/frame_log.cpp src/host/game_clock.cpp src/host/game_pause.cpp src/host/pack.cpp src/host/restart.cpp src/host/tommath_cutoffs.c src/host/touch.cpp src/host/zar.cpp src/host/discord.cpp
     src/gfx/*.mm src/host/android.cpp)
 # The renderer: Metal on macOS, Vulkan elsewhere (src/gfx/vulkan/; it needs only the
 # Vulkan headers, the GPU driver supplies the rest). Without the headers a stand-in with
@@ -415,7 +415,7 @@ endif()
 set(_mod_defaults "")
 foreach(_name RUN_SPEED RENDER_SIZE FILTERS GRAPHICS CAMERA_DISTANCE CHASE_CAMERA SEASON SEASON_ROTATE
         CONTROLLER_ICONS CHEATS LOAD_WORLD BLIZZCON DEV_TOOLS MOUSE VENDOR HIDEOUT EXCLUSIVES EDITION_COSMETICS BONUS_ITEMS PVP CORRUPT
-        EVENTS WORLD_BOSS_MINUTES THEME CHALLENGE QOL ANCIENTS ITEM_LEVEL LOOT FPS FPS_CAP LAN VSYNC FXAA TARGET_MARKER MENU_WRAP
+        EVENTS WORLD_BOSS_MINUTES RIFT_CLOSE THEME CHALLENGE QOL ANCIENTS ITEM_LEVEL LOOT FPS FPS_CAP LAN VSYNC FXAA TARGET_MARKER MENU_WRAP
         DISCORD DISCORD_APP DISCORD_IMAGE ITEM_LABELS ITEM_FILTER_GOLD ITEM_FILTER_CRAFTING ITEM_FILTER_GEMS
         ITEM_FILTER_INFERIOR ITEM_FILTER_NORMAL ITEM_FILTER_MAGIC ITEM_FILTER_SPECIAL
         ITEM_FILTER_RARE ITEM_FILTER_LEGENDARY ITEM_FILTER_SET)

@@ -720,7 +720,22 @@ d3_patch_source_lines("X/Common/Game.cpp"
     [=[    dwGameClockTime = (uint32)d3_game_clock(dwGameClockTime, sSmoothGameClockTime(dwGameClockTime));]=])
 d3_patch_source_lines("X/Client/CGame.cpp"
     [=[void sClientCheckClock(uint32 uTicksElapsed) {]=]
-    [=[extern "C" void d3_game_clock_check(float, unsigned); void sClientCheckClock(uint32 uTicksElapsed) { d3_game_clock_check(CGameGlobalsGet().flPredictedTimeDeltaDesired - CGameGlobalsGet().flPredictedTimeDeltaCurrent, uTicksElapsed);]=])
+    [=[extern "C" void d3_game_clock_check(float, unsigned); extern "C" int d3_game_pause_snap(void); void sClientCheckClock(uint32 uTicksElapsed) { if (d3_game_pause_snap()) CGameGlobalsGet().flPredictedTimeDeltaCurrent = CGameGlobalsGet().flPredictedTimeDeltaDesired; d3_game_clock_check(CGameGlobalsGet().flPredictedTimeDeltaDesired - CGameGlobalsGet().flPredictedTimeDeltaCurrent, uTicksElapsed);]=])
+# Issue 304: while the main thread is stuck (loading a new area's files), the game's time stops
+# for the client and the in-process server alike, so the world does not race to catch up after
+# the load (src/host/game_pause.cpp). AppIdle tells it each frame whether the client is in a
+# game this process hosts alone, with no loading screen up. A single player game is hosted as a
+# network game (GAME_PARTS_CLIENT_SERVER_NETWORK),
+# so "alone" is the test the game's own pause menu uses: every player in the game is local.
+d3_patch_source_lines("X/Common/Game.cpp"
+    [=[    return SigmaGetGameClockTicks();]=]
+    [=[    return d3_game_pause_time(SigmaGetGameClockTicks());]=])
+d3_patch_source_lines("X/Common/Game.cpp"
+    [=[uint32 GameClockGetTime()]=]
+    [=[extern "C" unsigned d3_game_pause_time(unsigned); extern "C" void d3_game_pause_frame(unsigned, int); BOOL PlayersAreAllLocal(); uint32 GameClockGetTime()]=])
+d3_patch_source_lines("X/Common/Game.cpp"
+    [=[    GameCheckForQueuedGameStart();]=]
+    [=[    GameCheckForQueuedGameStart(); d3_game_pause_frame(SigmaGetGameClockTicks(), (GameGetParts() == GAME_PARTS_CLIENT_SERVER || GameGetParts() == GAME_PARTS_CLIENT_SERVER_NETWORK) && CGameIsValid() && !CGameLoadingScreenIsEnabled() && PlayersAreAllLocal());]=])
 d3_patch_source("X/Client/Camera/Camera.cpp"
     --replace "    GfxBuildPerspectiveProjectionMatrix(cam.mProjectionUnadjusted, aFOV, flAspectRatio, flNearPlane, flFarPlane, 1)$<SEMICOLON>"
               "    float D3ModTallFOV(float, float)$<SEMICOLON> const Angle aD3FOV = D3ModTallFOV(aFOV, flAspectRatio)$<SEMICOLON>@D3_PATCH_NEWLINE@    GfxBuildPerspectiveProjectionMatrix(cam.mProjectionUnadjusted, aD3FOV, flAspectRatio, flNearPlane, flFarPlane, 1)$<SEMICOLON>"
@@ -755,6 +770,20 @@ if(NOT (D3_NO_SWITCH AND D3_MOD_LOOSE_FILES) AND NOT _ps4_parts_lower MATCHES "(
         --replace "dwResolutionFlags = 1 << FCR_1080P_BIT;" "dwResolutionFlags = 1 << (*d3_mod_start_str(\"render_size\") ? FCR_900P_BIT : FCR_1080P_BIT);")
 endif()
 
+# Issue 304: entering a game, InitializeForGame asks for the game's always-loaded set (the
+# Misc\*.game.dat lists; with the PS4's data 1,553 shaders among them) and waits for all of
+# it, so the main thread loaded it then: about 400 ms of the hitch as the loading screen comes
+# up. The app now also asks for that set at start, at low priority and without waiting, so it
+# loads in the background behind the title screen and the menus and stays loaded; entering a
+# game finds it there.
+d3_patch_source_lines("X/Client/SNOPreload.cpp"
+    [=[void Impl::InitializeForApp()]=]
+    [=[static void sGenerateAlwaysLoadedForGame(SNONameArray & tContainer);
+void Impl::InitializeForApp()]=])
+d3_patch_source_lines("X/Client/SNOPreload.cpp"
+    [=[        SNOManager::AddRequireSNOs(SNOManager::SC_APP, tMediumContainer, SNOFilesAsyncPriority_Medium);]=]
+    [=[        SNOManager::AddRequireSNOs(SNOManager::SC_APP, tMediumContainer, SNOFilesAsyncPriority_Medium);
+        { SNONameArray tGameSet; sGenerateAlwaysLoadedForGame(tGameSet); SNOManager::AddRequireSNOs(SNOManager::SC_APP, tGameSet, SNOFilesAsyncPriority_Low); }]=])
 # Which files each file needs, as the game's updates list it, is looked up in a table of 256
 # lists. The updates list tens of thousands of files (2.6.0's alone 78,354 in the PS4's data),
 # and working out what a world needs held the prefetcher's lock, and the frames with it, for
@@ -3440,6 +3469,19 @@ d3_patch_source("X/Server/LuaScript/LuaScript.cpp"
     --replace "    int32 nError = lua_load(ptLuaState, sLuaReader, &tLuaReader, sFileName.str())$<SEMICOLON>"
               "    { void D3ModEventsScript(const ScriptDefinition *)$<SEMICOLON> D3ModEventsScript(ptScriptDef)$<SEMICOLON> } int32 nError = lua_load(ptLuaState, sLuaReader, &tLuaReader, sFileName.str())$<SEMICOLON>")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/events.cpp" "${PROJECT_SOURCE_DIR}/src/mods/worldboss.cpp")
+
+# D3_MOD_RIFT_CLOSE=5 (setting rift_close) shortens the 30-second countdown after a Nephalem
+# Rift is closed to that many seconds (1 to 30; empty or 0 keeps the game's 30). The adventure
+# mode conductor's script both shows the countdown and waits it out from one number, which
+# src/mods/rift_close.cpp changes as the script loads, so it applies from the next game.
+set(D3_MOD_RIFT_CLOSE "" CACHE STRING "Mod: seconds a closed Nephalem Rift stays open, 1 to 30 (empty: the game's 30)")
+if(D3_MOD_RIFT_CLOSE AND (NOT D3_MOD_RIFT_CLOSE MATCHES "^[0-9]+$" OR D3_MOD_RIFT_CLOSE GREATER 30))
+    message(FATAL_ERROR "D3_MOD_RIFT_CLOSE must be a number of seconds from 0 to 30, got '${D3_MOD_RIFT_CLOSE}'")
+endif()
+d3_patch_source("X/Server/LuaScript/LuaScript.cpp"
+    --replace "int32 nError = lua_load(ptLuaState, sLuaReader, &tLuaReader, sFileName.str())$<SEMICOLON>"
+              "{ void D3ModRiftCloseScript(const ScriptDefinition *)$<SEMICOLON> D3ModRiftCloseScript(ptScriptDef)$<SEMICOLON> } int32 nError = lua_load(ptLuaState, sLuaReader, &tLuaReader, sFileName.str())$<SEMICOLON>")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/rift_close.cpp")
 
 # D3_MOD_THEME (setting theme) turns on a season theme offline (src/mods/theme.cpp). 2.7.7's
 # themes are community buffs that Blizzard's lobby switched on from its Config.txt; the value

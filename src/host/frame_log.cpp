@@ -273,10 +273,11 @@ void WindowLine(State & s, double now)
         Emit( "frames: %d more stutter%s in those %.1f s not listed\n", s.windowUnlisted,
                 s.windowUnlisted == 1 ? "" : "s", span);
     }
-    char clock[320];
+    char clock[320], pause[120];
     if (d3_game_clock_line(clock, sizeof clock))
     {
-        Emit("%s\n", clock);
+        d3_game_pause_line(pause, sizeof pause);    // src/host/game_pause.cpp (issue 304)
+        Emit("%s%s\n", clock, pause);
     }
     s.windowStart = now;
     s.windowMs.clear();
@@ -298,6 +299,7 @@ void TurnOn(State & s, double now, const char * renderer, int width, int height)
     s.frameWork = s.windowWork = TakeWork();
     char discard[8];
     d3_game_clock_line(discard, sizeof discard);   // start the "clock:" counts afresh
+    d3_game_pause_line(discard, sizeof discard);
     const int cap = d3_present_cap(), refresh = d3_window_refresh();
     char capText[32], refreshText[32];
     snprintf(capText, sizeof capText, cap ? "%d" : "none", cap);

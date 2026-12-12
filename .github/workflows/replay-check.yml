@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: loremipsum1077/NSDiablo3Decomp
-          ref: 7fb600ddbbd3d3fe82b61a59dc0d6056784a4d06
+          ref: 8cffeabc3dfbb10d0ab66fbe8357855e47b7cdaf
           path: decomp
           persist-credentials: false
       - name: Exercise C++ fixtures and comparison failures (no ELF)

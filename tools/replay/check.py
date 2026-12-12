@@ -11,7 +11,7 @@ import affix
 from oracle import Oracle, SHA256
 from source import build
 
-CASES = ("rng", "difficulty", "loot", "sno", "affix")
+CASES = ("rng", "difficulty", "loot", "sno", "ancient", "affix")
 
 
 def particle_key(name):
@@ -21,6 +21,45 @@ def particle_key(name):
     for byte in ("particle\\" + name.lower()).encode("ascii"):
         value = (value ^ byte) * 0x100000001b3 & 0xffffffffffffffff
     return f"{value:016x}"
+
+
+def ancient_commands():
+    # Insertion order is the driver protocol. Odds are artificial, deliberately
+    # including 0, 1/2 and 1 to expose short circuits and extra draws.
+    defaults = dict(item=1, level=70, crafter=0, hero=70, force=0,
+                    handicap=19, override=-1, tier=-1, seasonal=0, players=1,
+                    failed=0, received=0, solo=2, looter=0, disable=0, no_primal=0)
+
+    def request(label, **updates):
+        if updates.keys() - defaults.keys():
+            raise ValueError("unknown ancient fixture field")
+        return "ancient " + label + " " + " ".join(map(str, (defaults | updates).values()))
+
+    yield request("disabled", disable=1)
+    yield request("underlevel", level=69)
+    yield request("mundane", item=0)
+    yield request("forced-item", item=2)
+    yield request("unequippable", item=3)
+    yield request("low-crafter", level=69, crafter=1, hero=69)
+    yield request("craft", level=69, crafter=1, force=1, handicap=3)
+    yield request("below-torment", handicap=3)
+    yield request("override-up", handicap=3, override=19)
+    yield request("override-down", override=4)
+    yield request("tier-zero", tier=0)
+    yield request("tier-clamped", tier=8)
+    yield request("solo-first", tier=2, seasonal=1)
+    yield request("solo-again", tier=2, seasonal=1, received=1)
+    yield request("solo-below", tier=1, seasonal=1)
+    yield request("solo-failed", tier=2, seasonal=1, failed=1)
+    yield request("group", tier=2, seasonal=1, players=2)
+    yield request("off-season", tier=2)
+    yield request("no-looter", tier=2, seasonal=1, looter=-1)
+    yield request("no-primal", solo=3, no_primal=1)
+    yield request("solo-first-wins", tier=3, seasonal=1, solo=3)
+    for _ in range(64):
+        yield request("primal-roll", solo=3)
+        yield request("ancient-roll", handicap=5)
+        yield request("rift-roll", tier=1, solo=3)
 
 
 def commands(case, seed):
@@ -44,6 +83,8 @@ def commands(case, seed):
             for _ in range(32):
                 for index in range(16):
                     yield f"loot 30 {index} 100 100"
+        elif selected == "ancient":
+            yield from ancient_commands()
         elif selected == "sno":
             yield f"register 27 101 {particle_key('G_GoldPickup')}"
             yield f"register 27 102 {particle_key('G_Gold_Pickup')}"
@@ -89,7 +130,7 @@ def run(args):
     (out / "inputs.txt").write_text("\n".join(lines) + "\n")
     (out / "decomp.txt").write_text("\n".join(left) + "\n")
     print(f"case={args.case} seed={args.seed} decomp={len(left)} records")
-    print("Isolated functions: synthetic actor/time, treasure slots (not spawned items), "
+    print("Isolated functions: synthetic actor/time, item metadata and odds, treasure slots (not spawned items), "
           "synthetic affix lists, typed SNO maps (not generated registrations), ASCII strings; no game boot.")
     if right is not None:
         (out / "switch.txt").write_text("\n".join(right) + "\n")

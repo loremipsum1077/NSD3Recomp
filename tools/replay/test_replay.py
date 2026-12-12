@@ -122,6 +122,34 @@ class SourceTests(unittest.TestCase):
         self.assertTrue(any(r[0] >= 0 for i, r in enumerate(rolls[3:]) if i % 16 >= 2))
         self.assertTrue(any(r[0] < 0 for r in rolls[5:]))
 
+    def test_ancient_eligibility_and_first_reward(self):
+        rows = self.trace("ancient")
+        self.assertEqual(len(rows), 213)
+        named = {line.split()[1]: row for line, row in zip(check.ancient_commands(), rows)}
+        self.assertEqual(len({r[-2:] for r in rows[:6]}), 1)  # no draws on early returns
+        self.assertEqual(named["forced-item"][:3], (1, 0, 0))
+        self.assertEqual(named["craft"][-2:], self.trace("rng")[0][-2:])
+        for label in ("craft", "override-up", "tier-zero", "tier-clamped", "no-primal"):
+            self.assertEqual(named[label][:3], (1, 0, 0), label)
+        for label in ("disabled", "underlevel", "mundane", "unequippable", "low-crafter",
+                      "below-torment", "override-down", "solo-failed", "group", "off-season",
+                      "no-looter"):
+            self.assertEqual(named[label][:3], (0, 0, 0), label)
+        self.assertEqual(named["solo-first"][:3], (2, 1, 1))
+        self.assertEqual(named["solo-first-wins"][:3], (2, 1, 1))
+        self.assertEqual(named["solo-again"][:3], (0, 0, 1))
+        self.assertEqual(named["solo-below"][1:3], (0, 0))
+
+    def test_random_ancient_and_primal_rolls(self):
+        rows = self.trace("ancient")
+        labels = [line.split()[1] for line in check.ancient_commands()]
+        for label, ranks in [("ancient-roll", {0, 1}), ("primal-roll", {1, 2}),
+                             ("rift-roll", {0, 1, 2})]:
+            samples = [r for r, tag in zip(rows, labels) if tag == label]
+            self.assertEqual(len(samples), 64)
+            self.assertEqual({r[0] for r in samples}, ranks)
+            self.assertTrue(all(r[1:3] == (0, 0) for r in samples))
+
     def test_typed_sno(self):
         self.assertEqual([r[0] for r in self.trace("sno")],
                          [-1, -1, -1, -1, 103, 103, 101, 102, 101, -1, -1, -1])

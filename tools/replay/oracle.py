@@ -19,6 +19,9 @@ RNG = RAM + 0x1000
 PLAYER = RAM + 0x1100
 GLOBALS = RAM + 0x10000
 NAME = RAM + 0x20000
+SPEC = RAM + 0x40000
+RECEIVED = -0xa3e
+BEST_SOLO = RECEIVED - 0x51b
 END = RAM + 0xff000
 
 
@@ -51,6 +54,7 @@ class Oracle:
         self.affixes = affix.Picker(self, RAM, RNG)
         self.loot_fixture()
         self.sno_fixture()
+        self.ancient_fixture()
 
     def load(self, elf):
         for s in elf.iter_segments():
@@ -103,6 +107,57 @@ class Oracle:
         self.hook(self.symbols["_Z17GameGetServerTimev"], lambda: self.now, 0)
         self.hook(self.symbols["_Z11SGameGetRNGv"], lambda: RNG, 0)
         self.hook(self.symbols["_Z12GlobalSNOGeti"], lambda slot: slot, 1)
+
+    def ancient_fixture(self):
+        # Mirrors the synthetic server and tier fixtures in ancient.hpp. Never
+        # hook rank selection, any eligibility branch or either random draw.
+        global_def, server, balance, tiers = (SPEC + i * 4096 for i in range(1, 5))
+        self.pointer(global_def + 0x10, server)
+        self.cpu.mem_write(server + 0x308, struct.pack("<16f", 0, 0.5, *([0] * 13), 1))
+        self.cpu.mem_write(server + 0x348, struct.pack("<ffi", 0.5, 1, 3))
+        self.cpu.mem_write(balance + 0x20c, struct.pack("<I", 4 * 0x38))
+        self.pointer(balance + 0x210, tiers)
+        for i, chance in enumerate((1, 0.5, 0, 1)):
+            self.cpu.mem_write(tiers + i * 0x38 + 0x1c, struct.pack("<f", chance))
+
+        def lock(group, slot):
+            return {0: global_def, 1025: balance}[slot]
+
+        def set_attr(actor, key, value):
+            if actor != RAM + 0x8000 or c_int32(key).value != RECEIVED:
+                raise ValueError("unexpected player attribute write")
+            self.attributes[RECEIVED] = value
+            return 0
+
+        def game_flag(name):
+            if bytes(self.cpu.mem_read(name, 24)).split(b"\0", 1)[0] != b"LootRunTieredRiftFailed":
+                raise ValueError("unexpected game flag")
+            return self.failed
+
+        self.hook(self.symbols["_ZN15GroupDefinition9LockRFastEi"], lock, 2)
+        self.hook(self.symbols["_ZN15ActorCommonData16AttributesSetIntE13FastAttribKeyi"], set_attr, 3)
+        self.hook(self.symbols["_Z15ItemIsLegendaryi"], lambda item: item != 0, 1)
+        self.hook(self.symbols["sub_710050e910"], lambda item: item == 2, 1)
+        self.hook(self.symbols["_Z34ItemIsEquippableByPlayerOrHirelingi"], lambda item: item != 3, 1)
+        self.hook(self.symbols["_Z20GameGetHandicapLevelv"], lambda: self.handicap, 0)
+        self.hook(self.symbols["_Z14GameIsSeasonalv"], lambda: self.seasonal, 0)
+        self.hook(self.symbols["_ZN19NephalemRiftManager15RiftPlayerCountEv"], lambda: self.players, 0)
+        self.hook(self.symbols["_Z23GameCommonGameFlagIsSetPKc"], game_flag, 1)
+
+    def ancient(self, args):
+        (item, level, crafter, hero, force, self.handicap, override, tier,
+         self.seasonal, self.players, self.failed, received, solo, looter,
+         disable, no_primal) = map(int, args[1:])  # first argument is the label
+        self.attributes = {BEST_SOLO: solo, RECEIVED: received}
+        self.cpu.mem_write(SPEC, bytes(0x1000))
+        for offset, value in [(8, item), (0x1c, level), (0x28, hero), (0x30, tier),
+                              (0x34, override), (0x40, crafter), (0x64, force),
+                              (0x68, disable), (0x6c, no_primal)]:
+            self.cpu.mem_write(SPEC + offset, struct.pack("<i", value))
+        self.call("_Z27LootRollForAncientLegendaryR13LootSpecifier5ACDID", SPEC, looter & 0xffffffff)
+        rank, = struct.unpack("<i", self.cpu.mem_read(SPEC + 0xd8, 4))
+        bound, = struct.unpack("<i", self.cpu.mem_read(SPEC + 0xcc, 4))
+        return f"{rank} {bound} {self.attributes[RECEIVED]}"
 
     def sno_fixture(self):
         self.pointer(BASE + 0x1a216f0, GLOBALS)
@@ -175,6 +230,8 @@ class Oracle:
                 level, index, next_time, self.now = map(int, args)
                 self.attributes = {-0xfc7: level, -0xfc7 + 0x51f: index, -0xfc7 + 0x520: next_time}
                 result = c_int32(self.call("_Z31LootGetCatchupLootTreasureClassP6Player", PLAYER)).value
+            elif op == "ancient":
+                result = self.ancient(args)
             elif op == "sno":
                 self.cpu.mem_write(NAME, args[1].encode("ascii") + b"\0")
                 result = c_int32(self.call("_Z17SNOFileLookupGUIDiPKc", int(args[0]), NAME)).value

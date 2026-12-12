@@ -159,6 +159,8 @@ static inline bool sRowOn(const D3ModRow & tRow, bool bStart)
 // Video: rows added to the end of the game's own Options > Video page (issue #53), after its
 // brightness and subtitles, as a PC version's display settings would be.
 static const char * const kD3ModVideoRows[][3] = {
+    {"Windowed", "on windowed",
+     "Plays in a window you can resize instead of full screen. F11 (Cmd+F on a Mac) switches too."},
     {"Render size", "set* render_size 1600x900=1600x900 (16:9)|1920x1080=1920x1080 (16:9)|2560x1440=2560x1440 (16:9)|"
      "3840x2160=3840x2160 (16:9)|1920x1200=1920x1200 (16:10)|2560x1600=2560x1600 (16:10)|2560x1080=2560x1080 (21:9)|"
      "3440x1440=3440x1440 (21:9)|3840x1080=3840x1080 (32:9)|5120x1440=5120x1440 (32:9)",
@@ -343,6 +345,8 @@ static const char * const kD3ModGameplayRows[][3] = {
      "The blacksmith, the Mystic and Kanai's Cube skip their waits."},
     {"Instant gem upgrades", "item qol InstantGemUpgrade",
      "Each legendary gem upgrade at Urshi finishes at once, without the animation or Continue."},
+    {"Rift closing time", "set rift_close 0=30 s (the game's)|10=10 s|5=5 s|2=2 s",
+     "How long a Nephalem Rift stays open after Orek closes it. Applies from the next game."},
     {"Free Kanai's Cube recipes", "item qol FreeCube",
      "Cube recipes keep their materials and gold."},
     {"Gem upgrades always succeed", "item qol GemUpgrade",
@@ -389,6 +393,8 @@ static const char * const kD3ModGameplayRows[][3] = {
      "Switch wings, Cucco, Triforce frame, Ganondorf transmog; PS3 wings."},
     {"Console bonus items", "on bonus_items",
      "The consoles' pre-order, promo and collector's rewards, and 3 more hero slots."},
+    {"amiibo", "set amiibo -=off|any=any figure|goblin=Loot Goblin",
+     "Switch data: a pretend amiibo reader, and a Legendary Portal Device for heroes without one. A scan reads this figure."},
     {"Adventure Mode from the start", "on adventure_mode",
      "Every hero can pick Adventure Mode without finishing the story first."},
     {"Any class equips any item", "on any_class_gear",
@@ -491,6 +497,14 @@ static inline bool sRowShown(const char * szCommand)
     if (!sParseRow(szCommand, tRow))
     {
         return true;
+    }
+    if (strcmp(tRow.szName, "windowed") == 0)
+    {
+#if defined(D3_IOS) || defined(__ANDROID__)
+        return false;   // the whole screen, always
+#else
+        return true;
+#endif
     }
     if (strncmp(tRow.szName, "hideout", 7) == 0)
     {

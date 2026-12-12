@@ -29,7 +29,7 @@ the public 2.7.7 fingerprint in the Decomp README; the ABI offsets are not
 portable to other versions. On Apple silicon Unicorn needs the OS cache-size
 query to work. If a sandbox blocks it, use a regular local terminal.
 
-`--case` accepts `rng`, `difficulty`, `loot`, `sno`, `affix` or `all` (default). The
+`--case` accepts `rng`, `difficulty`, `loot`, `sno`, `ancient`, `affix` or `all` (default). The
 unsigned 32-bit seed accepts decimal or hex and resets **before each case**.
 `inputs.txt` includes the seed and fixture registrations. `decomp.txt` and
 `switch.txt` each contain one line per call: request, arrow, observed result,
@@ -48,6 +48,7 @@ failure or unsupported ELF is never counted as a pass.
 | affix | 331 | LootChooseAffixFromList: 11 boundary and upgrade scenarios, then 64 rounds of five weighted lists. Checks selected ID, original type, ordered definition visits and RNG state. |
 | loot | 515 | LootGetCatchupLootTreasureClass: low level, exhausted index, active cooldown, then 32 passes through 16 slots at the eligibility boundary. Checks guaranteed and random rolls, including whether a draw was consumed. Not the complete loot generator. |
 | sno | 12 | SNOFileLookupGUID on synthetic Actor and Particle maps. Distinguishes G_GoldPickup from G_Gold_Pickup (#144), wrong groups, case changes and misses. A separate source-only test checks the actual desktop registration generator with both names present. |
+| ancient | 213 | LootRollForAncientLegendary: 21 eligibility and reward scenarios, then 64 rounds of three seeded Ancient/Primal roll scenarios. Checks item rank, account binding, reward flag and RNG state. |
 
 For loot the harness provides one actor, level/index/cooldown attributes, a clock
 and a pointer to the seeded RNG. GlobalSNOGet returns the selected **slot**;
@@ -57,6 +58,27 @@ compute their own particle lookup hashes. The C++ side uses standard containers
 and string adapters; the ELF side uses a one-bucket collision chain, a fixture
 group name and limited libc callbacks. Neither side is testing an archive
 reader. See `fixture.hpp` and `oracle.py` for the precise dependency boundaries.
+
+### Reading an ancient trace
+
+`--case ancient` starts **after an item has been selected**. Each row resets the
+item and player attributes, but RNG advances between rows. After the arrow:
+**rank (0 ordinary, 1 Ancient, 2 Primal), account-bound, first Primal received,
+RNG seed, carry**. For example, `solo-first` checks that the initial guaranteed
+reward is both bound and recorded, while `solo-again` supplies the received
+flag up front. This tests the game function, not save persistence.
+
+After the scenario label, inputs in order are item type (0 mundane, 1 eligible,
+2 guaranteed Ancient, 3 unequippable), item level, crafter flag, hero level,
+force crafter odds, difficulty, difficulty override, zero-based rift tier,
+seasonal flag, player count, failure flag, reward already received, best solo
+level, looter ID, disable Ancient and disable Primal. The fixture supplies
+item-property queries, player attributes, game mode and definition locks.
+Its four artificial rift rows, unlock threshold of 3 and odds of 0, 1/2 or 1
+are **not live drop rates**. Both sides run the complete rank function,
+including the eligibility checks, difficulty override, rift index clamp,
+random draws and seasonal first-reward branch. This is a separate test from
+`loot`; it does not yet link a treasure class to an item or roll affixes.
 
 ## Source-only checks and CI
 
