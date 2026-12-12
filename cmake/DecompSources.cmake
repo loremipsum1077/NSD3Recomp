@@ -720,7 +720,22 @@ d3_patch_source_lines("X/Common/Game.cpp"
     [=[    dwGameClockTime = (uint32)d3_game_clock(dwGameClockTime, sSmoothGameClockTime(dwGameClockTime));]=])
 d3_patch_source_lines("X/Client/CGame.cpp"
     [=[void sClientCheckClock(uint32 uTicksElapsed) {]=]
-    [=[extern "C" void d3_game_clock_check(float, unsigned); void sClientCheckClock(uint32 uTicksElapsed) { d3_game_clock_check(CGameGlobalsGet().flPredictedTimeDeltaDesired - CGameGlobalsGet().flPredictedTimeDeltaCurrent, uTicksElapsed);]=])
+    [=[extern "C" void d3_game_clock_check(float, unsigned); extern "C" int d3_game_pause_snap(void); void sClientCheckClock(uint32 uTicksElapsed) { if (d3_game_pause_snap()) CGameGlobalsGet().flPredictedTimeDeltaCurrent = CGameGlobalsGet().flPredictedTimeDeltaDesired; d3_game_clock_check(CGameGlobalsGet().flPredictedTimeDeltaDesired - CGameGlobalsGet().flPredictedTimeDeltaCurrent, uTicksElapsed);]=])
+# Issue 304: while the main thread is stuck (loading a new area's files), the game's time stops
+# for the client and the in-process server alike, so the world does not race to catch up after
+# the load (src/host/game_pause.cpp). AppIdle tells it each frame whether the client is in a
+# game this process hosts alone, with no loading screen up. A single player game is hosted as a
+# network game (GAME_PARTS_CLIENT_SERVER_NETWORK),
+# so "alone" is the test the game's own pause menu uses: every player in the game is local.
+d3_patch_source_lines("X/Common/Game.cpp"
+    [=[    return SigmaGetGameClockTicks();]=]
+    [=[    return d3_game_pause_time(SigmaGetGameClockTicks());]=])
+d3_patch_source_lines("X/Common/Game.cpp"
+    [=[uint32 GameClockGetTime()]=]
+    [=[extern "C" unsigned d3_game_pause_time(unsigned); extern "C" void d3_game_pause_frame(unsigned, int); BOOL PlayersAreAllLocal(); uint32 GameClockGetTime()]=])
+d3_patch_source_lines("X/Common/Game.cpp"
+    [=[    GameCheckForQueuedGameStart();]=]
+    [=[    GameCheckForQueuedGameStart(); d3_game_pause_frame(SigmaGetGameClockTicks(), (GameGetParts() == GAME_PARTS_CLIENT_SERVER || GameGetParts() == GAME_PARTS_CLIENT_SERVER_NETWORK) && CGameIsValid() && !CGameLoadingScreenIsEnabled() && PlayersAreAllLocal());]=])
 d3_patch_source("X/Client/Camera/Camera.cpp"
     --replace "    GfxBuildPerspectiveProjectionMatrix(cam.mProjectionUnadjusted, aFOV, flAspectRatio, flNearPlane, flFarPlane, 1)$<SEMICOLON>"
               "    float D3ModTallFOV(float, float)$<SEMICOLON> const Angle aD3FOV = D3ModTallFOV(aFOV, flAspectRatio)$<SEMICOLON>@D3_PATCH_NEWLINE@    GfxBuildPerspectiveProjectionMatrix(cam.mProjectionUnadjusted, aD3FOV, flAspectRatio, flNearPlane, flFarPlane, 1)$<SEMICOLON>"
