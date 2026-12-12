@@ -170,11 +170,65 @@ def wrong_input(input_id, reason):
 
 # --- the tools -----------------------------------------------------------------------------
 
+GLOB_CHARS = re.compile(r"[\[\]*?]")
+
+
+def plain_cmake(cmake):
+    """The release's CMake, run from a folder with no [ ] * or ? in its path (issue 338).
+
+    CMake finds out which compiler it has by globbing its own Modules folder; under a folder such
+    as "Diablo III [NSD3Recomp]" that glob finds nothing, the compiler stays "unknown", and the
+    build loses its optimisation flags (libtomcrypt's inline assembly then fails to compile).
+    Our own CMake files escape their globs, but this one runs inside project(), before them. So
+    the release's CMake is copied once to the user's cache folder and run from there."""
+    if not GLOB_CHARS.search(str(cmake.resolve())):
+        return cmake
+    exe = cmake / "bin" / ("cmake.exe" if os.name == "nt" else "cmake")
+    if not exe.is_file():
+        return cmake
+    stat = exe.stat()
+    stamp = f"{stat.st_size}-{int(stat.st_mtime)}"
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or str(pathlib.Path.home() / "AppData" / "Local")
+    elif sys.platform == "darwin":
+        base = str(pathlib.Path.home() / "Library" / "Caches")
+    else:
+        base = os.environ.get("XDG_CACHE_HOME") or str(pathlib.Path.home() / ".cache")
+    import tempfile
+    for root in (pathlib.Path(base), pathlib.Path(tempfile.gettempdir())):
+        target = root / "NSD3Recomp" / f"cmake-{stamp}"
+        if GLOB_CHARS.search(str(target)):
+            continue
+        try:
+            if (target / "copied.txt").read_text() == stamp:
+                return target
+        except OSError:
+            pass
+        try:
+            if target.exists():
+                shutil.rmtree(target)
+            print(f"Your folder's path has [ ] * or ? in it, which CMake can't search under: "
+                  f"copying the release's CMake to {target}.", flush=True)
+            # Leave out the manuals (top-level doc/ and man/): about half of CMake's size.
+            shutil.copytree(cmake, target, symlinks=True,
+                            ignore=lambda d, names: [n for n in names if n in ("doc", "man")]
+                            if pathlib.Path(d) == cmake else [])
+            (target / "copied.txt").write_text(stamp)
+            return target
+        except OSError as e:
+            print(f"Couldn't copy CMake to {target}: {e}", flush=True)
+    print("Warning: CMake runs from a folder whose path has [ ] * or ? in it, so it may not "
+          "recognise the compiler. If the build fails, move this folder to a path without them.",
+          flush=True)
+    return cmake
+
+
 def tool_dirs():
     """The release's own tools, first on PATH. In a checkout there are none: the ones installed
     on this computer are used, as the Mods page does."""
     t = TOOLCHAIN
-    dirs = [t / "llvm-mingw" / "bin", t / "llvm" / "bin", t / "cmake" / "bin", t / "ninja", t / "python",
+    cmake = plain_cmake(t / "cmake") if (t / "cmake").is_dir() else t / "cmake"
+    dirs = [t / "llvm-mingw" / "bin", t / "llvm" / "bin", cmake / "bin", t / "ninja", t / "python",
             t / "python" / "Scripts", t / "python" / "bin", t / "glslang" / "bin", t / "ffmpeg" / "bin",
             t / "protoc" / "bin"]
     return [d for d in dirs if d.is_dir()]
@@ -606,6 +660,14 @@ def copy_decomp(data, kind="ps4"):
     return target
 
 
+def unknown_compiler(build):
+    """Whether CMake configured `build` without recognising the C or C++ compiler."""
+    for found in build.glob("CMakeFiles/*/CMake*Compiler.cmake"):
+        if re.search(r'^set\(CMAKE_(C|CXX)_COMPILER_ID ""\)', found.read_text(errors="replace"), re.M):
+            return True
+    return False
+
+
 def fresh_build(kind):
     """A new release, or the other kind of copy, builds afresh. The release's files keep the
     zip's fixed date (make_release.py), older than the last build's objects, so Ninja would not
@@ -614,6 +676,11 @@ def fresh_build(kind):
     wanted = f"{release_text()}\n{kind}\n"
     if mp.PS4_BUILD.exists() and not (mark.exists() and mark.read_text() == wanted):
         say(f"A new release or copy: building afresh in {mp.PS4_BUILD}.")
+        shutil.rmtree(mp.PS4_BUILD)
+    elif unknown_compiler(mp.PS4_BUILD):
+        # CMake keeps the compiler it found; one that ran under a folder with [ ] in its path
+        # found none (plain_cmake, issue 338), and the build would keep that.
+        say(f"The last build didn't recognise the compiler: building afresh in {mp.PS4_BUILD}.")
         shutil.rmtree(mp.PS4_BUILD)
     mp.PS4_BUILD.mkdir(parents=True, exist_ok=True)
     mark.write_text(wanted)

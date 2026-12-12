@@ -26,7 +26,11 @@ set(SPIRV_CROSS_ENABLE_C_API OFF CACHE BOOL "" FORCE)
 set(SPIRV_CROSS_ENABLE_UTIL OFF CACHE BOOL "" FORCE)
 add_subdirectory("${SPIRV_CROSS_DIR}" spirv-cross EXCLUDE_FROM_ALL)
 
-file(GLOB_RECURSE RECOMPILER_SOURCES CONFIGURE_DEPENDS "${SHADPS4_DIR}/src/shader_recompiler/*.cpp")
+# Escape [ * ? in the folder: file(GLOB) reads them as wildcards (issue 338).
+string(REPLACE "[" "[[]" _shadps4_glob "${SHADPS4_DIR}")
+string(REPLACE "*" "[*]" _shadps4_glob "${_shadps4_glob}")
+string(REPLACE "?" "[?]" _shadps4_glob "${_shadps4_glob}")
+file(GLOB_RECURSE RECOMPILER_SOURCES CONFIGURE_DEPENDS "${_shadps4_glob}/src/shader_recompiler/*.cpp")
 # Replaced by flatten_userdata.cpp here: upstream's builds x86 code at run time.
 list(FILTER RECOMPILER_SOURCES EXCLUDE REGEX "flatten_extended_userdata_pass\\.cpp$")
 add_library(shadps4_recompiler STATIC ${RECOMPILER_SOURCES}

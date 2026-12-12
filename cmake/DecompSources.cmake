@@ -10,9 +10,12 @@
 
 set(_src "${D3_DECOMP_ROOT}/src")
 set(_contrib "${_src}/Contrib/Contrib")
+# The same two folders made safe for file(GLOB) (cmake/Glob.cmake).
+d3_glob_escape(_src_glob "${_src}")
+set(_contrib_glob "${_src_glob}/Contrib/Contrib")
 
-file(GLOB_RECURSE D3_GAME_SOURCES CONFIGURE_DEPENDS "${_src}/X/*.cpp" "${_src}/X/*.cc")
-file(GLOB_RECURSE D3_MIDDLEWARE_SOURCES CONFIGURE_DEPENDS "${_src}/*.cpp" "${_src}/*.cc" "${_src}/*.c")
+file(GLOB_RECURSE D3_GAME_SOURCES CONFIGURE_DEPENDS "${_src_glob}/X/*.cpp" "${_src_glob}/X/*.cc")
+file(GLOB_RECURSE D3_MIDDLEWARE_SOURCES CONFIGURE_DEPENDS "${_src_glob}/*.cpp" "${_src_glob}/*.cc" "${_src_glob}/*.c")
 if(WIN32 OR ANDROID)
     # curl is configured for the Switch's libc and network headers, which clash with
     # Windows' own (and bionic's). The port plays offline, so there curl is left out and the few
@@ -5354,27 +5357,27 @@ endif()
 
 # Libraries the original built with `char` unsigned (recorded in its debug info).
 file(GLOB_RECURSE _unsigned_char CONFIGURE_DEPENDS
-    "${_contrib}/BlizzardProtoBuf/*.cc" "${_contrib}/DemonWare/*.cpp" "${_contrib}/lua/src/*.c"
-    "${_src}/Externals/curl/*.c")
+    "${_contrib_glob}/BlizzardProtoBuf/*.cc" "${_contrib_glob}/DemonWare/*.cpp" "${_contrib_glob}/lua/src/*.c"
+    "${_src_glob}/Externals/curl/*.c")
 if(D3_NO_SWITCH)
     list(APPEND _unsigned_char "${_desktop_header_root}/${_desktop_auth_source}")
 endif()
 set_property(SOURCE ${_unsigned_char} TARGET_DIRECTORY d3_decomp APPEND PROPERTY COMPILE_OPTIONS -funsigned-char)
 
-file(GLOB _pcre CONFIGURE_DEPENDS "${_contrib}/PCRE/*.c")
+file(GLOB _pcre CONFIGURE_DEPENDS "${_contrib_glob}/PCRE/*.c")
 set_source_files_properties(${_pcre} TARGET_DIRECTORY d3_decomp PROPERTIES
     COMPILE_DEFINITIONS HAVE_CONFIG_H
     INCLUDE_DIRECTORIES "${_contrib}/PCRE")
 
 set(_ogg "${_contrib}/OggVorbis")
-file(GLOB_RECURSE _ogg_sources CONFIGURE_DEPENDS "${_ogg}/*.c")
+file(GLOB_RECURSE _ogg_sources CONFIGURE_DEPENDS "${_contrib_glob}/OggVorbis/*.c")
 set_source_files_properties(${_ogg_sources} TARGET_DIRECTORY d3_decomp PROPERTIES
     COMPILE_OPTIONS "-std=gnu89;-funsigned-char;-ffast-math"
     INCLUDE_DIRECTORIES "${_ogg}/libogg/include;${_ogg}/libvorbis/include;${_ogg}/libvorbis/lib;${_ogg}/libtheora/include")
 
 # LibTomCrypt 1.10 / LibTomMath 0.38, configured as in the decomp.
 set(_tom "${_contrib}/DemonWare/external")
-file(GLOB_RECURSE _tom_sources CONFIGURE_DEPENDS "${_tom}/libtomcrypt/src/*.c" "${_tom}/libtommath/*.c")
+file(GLOB_RECURSE _tom_sources CONFIGURE_DEPENDS "${_contrib_glob}/DemonWare/external/libtomcrypt/src/*.c" "${_contrib_glob}/DemonWare/external/libtommath/*.c")
 if(D3_NO_SWITCH)
     set(_desktop_link_data "${PROJECT_SOURCE_DIR}/src/desktop/link_data.c")
     target_sources(d3_decomp PRIVATE "${_desktop_link_data}")
@@ -5385,7 +5388,7 @@ set_source_files_properties(${_tom_sources} TARGET_DIRECTORY d3_decomp PROPERTIE
     INCLUDE_DIRECTORIES "${_tom}/libtomcrypt/upstream-headers;${_tom}/libtommath")
 
 # Sources that embed the Switch libc's 32-byte pthread mutex (see the header).
-file(GLOB_RECURSE _nnmusl_mutex CONFIGURE_DEPENDS "${_contrib}/Domino/*.cpp" "${_contrib}/blz/src/linux/mutex_linux.cpp")
+file(GLOB_RECURSE _nnmusl_mutex CONFIGURE_DEPENDS "${_contrib_glob}/Domino/*.cpp" "${_contrib_glob}/blz/src/linux/mutex_linux.cpp")
 set_property(SOURCE ${_nnmusl_mutex} TARGET_DIRECTORY d3_decomp APPEND PROPERTY
     COMPILE_OPTIONS "--include=${PROJECT_SOURCE_DIR}/src/compat/d3_nnmusl_mutex_rename.h")
 set_property(SOURCE "${_contrib}/BlizzardProtoBuf/2.6.0/src/src/google/protobuf/stubs/common.cc"

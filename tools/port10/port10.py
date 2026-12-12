@@ -211,7 +211,7 @@ class Disc:
     def __init__(self, folder, patched=True):
         self.folder = pathlib.Path(folder)
         self.by_id, self.by_name = {}, {}
-        disc = sorted(glob.glob(str(self.folder / "Tome-*" / "Diablo III" / "Data_D3" / "PC" / "MPQs" / "*.MPQ")))
+        disc = sorted(glob.glob(os.path.join(glob.escape(str(self.folder)), "Tome-*", "Diablo III", "Data_D3", "PC", "MPQs", "*.MPQ")))
         if not disc:
             sys.exit(f"No 1.0 data under {self.folder} (expected Tome-*/Diablo III/Data_D3/PC/MPQs/*.MPQ).")
         self.disc_roots = disc
@@ -223,7 +223,7 @@ class Disc:
         self.roots = ([str(WORK / "update")] if self.patched else []) + disc
         for archive in self.roots:
             for group, (_, _, ext, _) in GROUPS.items():
-                for path in sorted(glob.glob(os.path.join(archive, group, "*" + ext))):
+                for path in sorted(glob.glob(os.path.join(glob.escape(os.path.join(archive, group)), "*" + ext))):
                     with open(path, "rb") as f:
                         head = f.read(0x14)
                     if len(head) < 0x14 or head[:4] != b"\xef\xbe\xad\xde":
@@ -263,7 +263,7 @@ class Disc:
     def describe(self, snos):
         """{sno: "Group/name"} for 1.0 files of any group (reads every file's header once)."""
         want, found = set(snos), {}
-        for path in (p for root in self.roots for p in glob.glob(os.path.join(root, "*", "*"))):
+        for path in (p for root in self.roots for p in glob.glob(os.path.join(glob.escape(root), "*", "*"))):
             try:
                 with open(path, "rb") as f:
                     head = f.read(0x14)
@@ -279,7 +279,7 @@ class Disc:
         """{label: text} from 1.0's English LevelAreaNames string list, or {} without it.
         StringList.serStrings is at 0x18; each 0x50-byte StringTableEntry has serLabel at
         0x8 and serText at 0x18 (1.0's type tables)."""
-        found = glob.glob(str(self.folder / "Tome-*" / "Diablo III" / "Data_D3" / "PC" / "MPQs" / "enUS_Text.MPQ" / "StringList" / "LevelAreaNames.stl"))
+        found = glob.glob(os.path.join(glob.escape(str(self.folder)), "Tome-*", "Diablo III", "Data_D3", "PC", "MPQs", "enUS_Text.MPQ", "StringList", "LevelAreaNames.stl"))
         if not found:
             return {}
         b, out = self.read(found[0]), {}
@@ -294,7 +294,7 @@ class Disc:
         return out
 
     def client_binary(self):
-        found = glob.glob(str(self.folder / "Tome-*" / "Diablo III" / "Diablo III.app" / "Contents" / "MacOS" / "Diablo III"))
+        found = glob.glob(os.path.join(glob.escape(str(self.folder)), "Tome-*", "Diablo III", "Diablo III.app", "Contents", "MacOS", "Diablo III"))
         return found[0] if found else None
 
 
@@ -367,7 +367,7 @@ def setup(args):
         if not (WORK / "types277.json").exists():
             sys.exit("The game did not write its type tables: was it built with -DD3_MOD_LOOSE_FILES=1?")
 
-    cpks = sorted(glob.glob(str(pathlib.Path(args.game) / "romfs" / "CPKs" / "*.cpk")))
+    cpks = sorted(glob.glob(os.path.join(glob.escape(os.path.join(args.game, "romfs", "CPKs")), "*.cpk")))
     if not cpks:
         sys.exit(f"No CPK archives under {args.game}/romfs/CPKs.")
     archives = [cpk.CPK(p) for p in cpks]
@@ -693,7 +693,7 @@ def selftest(args):
     entry = disc.by_name.get(("MarkerSet", name.lower()))
     if not entry:
         sys.exit(f"{name} is not on the disc.")
-    cpks = sorted(glob.glob(str(pathlib.Path(args.game) / "romfs" / "CPKs" / "*.cpk")))
+    cpks = sorted(glob.glob(os.path.join(glob.escape(os.path.join(args.game, "romfs", "CPKs")), "*.cpk")))
     theirs = None
     for path in cpks:
         theirs = cpk.CPK(path).find(f"MarkerSet\\{name}.mrk")
