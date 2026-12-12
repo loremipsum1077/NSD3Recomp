@@ -110,3 +110,19 @@ float D3ModMenuFOV(float aFOV, float flAspectRatio)
     return aFOV;
 }
 
+// The most the textures' cache (the GPU heap, X/Client/Gfx/NX64/NX64NVNCore.cpp) may hold
+// (issue 304). The Switch's 1.18 GB filled up with the PS4's textures (the PS4's data,
+// D3_NO_SWITCH, or the PS4 pack's Textures part), and each texture that did not fit then
+// purged the cache one texture at a time: 100 to 170 ms of the frames after a change of act. 3 GB
+// held every texture of a run from New Tristram through a rift, Act II and Act V and back to
+// Act II with no purge; the heap takes memory only as it fills, so the cost is what is cached:
+// about 1 GB more on that run. Phones and tablets keep the Switch's amount.
+size_t D3ModTextureCacheBudget()
+{
+    const unsigned long long kSwitch = 0x49c00000ULL;
+#if (defined(D3_NO_SWITCH) || defined(D3_PS4_TEXTURES)) && !defined(__ANDROID__) && !defined(D3_IOS)
+    return static_cast<size_t>(3ULL << 30);
+#else
+    return static_cast<size_t>(kSwitch);
+#endif
+}

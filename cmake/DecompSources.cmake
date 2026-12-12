@@ -651,6 +651,17 @@ set(D3_MOD_RENDER_SIZE "${_default_render_size}" CACHE STRING "Mod: the size the
 if(D3_MOD_RENDER_SIZE AND NOT D3_MOD_RENDER_SIZE MATCHES "^([0-9]+)x([0-9]+)$")
     message(FATAL_ERROR "D3_MOD_RENDER_SIZE must look like 2560x1440")
 endif()
+# Issue 304: the textures' cache (the GPU heap, the definitions' secondary heap) has the
+# Switch's size, 1.18 GB; the PS4's larger textures filled it on a change of act, and each texture
+# that did not fit then purged the cache one texture at a time, each purge a scan of the cache
+# (GlobalCacheManagerPurge): 100 to 170 ms of the frames after arriving. With the PS4's textures
+# the cap is raised (src/mods/settings_game.cpp, D3ModTextureCacheBudget); the Switch's amount
+# is still set aside at start, and the rest is taken only as textures are cached.
+d3_patch_source("X/Client/Gfx/NX64/NX64NVNCore.cpp"
+    --replace "static const size_t GPU_HEAP_SIZE = 0x49c00000$<SEMICOLON>"
+              "size_t D3ModTextureCacheBudget()$<SEMICOLON>@D3_PATCH_NEWLINE@#define GPU_HEAP_SIZE D3ModTextureCacheBudget()"
+    --replace "    gptGPUHeap->Preallocate(GPU_HEAP_SIZE)$<SEMICOLON>"
+              "    gptGPUHeap->Preallocate(0x49c00000)$<SEMICOLON>")
 d3_patch_source("X/Client/Gfx/NX64/NX64NVNCore.cpp"
     --replace "globals.dwDeviceWidth = 1600;" "globals.dwDeviceWidth = d3_mod_start_dim(\"render_size\", 0, 1600);"
     --replace "globals.dwDeviceHeight = 900;" "globals.dwDeviceHeight = d3_mod_start_dim(\"render_size\", 1, 900);"
@@ -1865,6 +1876,10 @@ set(D3_MOD_DEV_TOOLS "" CACHE STRING "Mod: developer views on F5-F7 and a free c
 # it is turned on. The pack itself is made in CMakeLists.txt, once the save folder is known.
 set(D3_PS4_PACK "" CACHE STRING "Mod: the PS4 pack's parts (Textures, Video, Sound, Fonts; comma-separated), from your own PS4 copy; empty for none")
 set(D3_PS4_DIR "" CACHE PATH "Your PS4 copy for D3_PS4_PACK: the folder holding CPKs/, or one holding the base game and update folders; empty for game/ps4")
+string(TOLOWER "${D3_PS4_PACK}" _ps4_pack_lower)
+if(_ps4_pack_lower MATCHES "(^|,)textures(,|$)")
+    target_compile_definitions(d3_decomp_flags INTERFACE D3_PS4_TEXTURES=1)   # D3ModTextureCacheBudget
+endif()
 if(D3_PS4_PACK AND NOT D3_MOD_LOOSE_FILES)
     message(STATUS "Mod: the PS4 pack turns on loose game data files")
     set(D3_MOD_LOOSE_FILES 1 CACHE STRING "Mod: read game data files from <save folder>/loose before the archives; 1 to turn on, empty for off" FORCE)
