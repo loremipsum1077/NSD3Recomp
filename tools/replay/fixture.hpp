@@ -21,9 +21,11 @@ static uint32 now;
 struct Player { int idPlayerACD; };
 enum Attr { ATTRIBUTE_LEVEL, ATTRIBUTE_BOOST_TREASURE_CLASS_INDEX,
             ATTRIBUTE_BOOST_TREASURE_CLASS_NEXT_TIME,
-            ATTRIBUTE_HIGHEST_SOLO_RIFT_LEVEL, ATTRIBUTE_TIERED_RIFT_PRIMAL_RECEIVED };
+            ATTRIBUTE_HIGHEST_SOLO_RIFT_LEVEL, ATTRIBUTE_TIERED_RIFT_PRIMAL_RECEIVED,
+            ATTRIBUTE_RECEIVED_SEASONAL_LEGENDARY };
 struct ActorCommonData {
-    int values[5];
+    int values[6];
+    int id;
     void AttributesSetInt(Attr key, int value) { values[key] = value; }
     int AttributesGetInt(Attr key) const { return values[key]; }
 };

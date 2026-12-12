@@ -115,6 +115,43 @@ class SourceTests(unittest.TestCase):
             self.assertEqual({r[0] for r in samples}, ranks)
             self.assertTrue(all(r[1:3] == (0, 0) for r in samples))
 
+    def test_legendary_filters_and_receipt(self):
+        rows = self.trace("legendary")
+        commands = list(check.legendary.commands())
+        self.assertEqual(len(rows), 278)
+        by_name = {line.split()[1]: row[:-2] for line, row in zip(commands, rows)}
+        for label in ("empty", "nonpositive", "over-cap", "excluded", "below-torment", "torment-disabled"):
+            self.assertEqual(by_name[label], (-1, 0), label)
+        for label in ("singleton", "level-clamp"):
+            self.assertEqual(by_name[label], (5, 1, 0, 1), label)
+        for label in ("no-player", "wrong-season", "off-season"):
+            self.assertEqual(by_name[label], (5, 0, 0, 1), label)
+        for label in ("class-zero", "level-filter", "forced-level"):
+            self.assertEqual(by_name[label], (2, 0, 1, 1), label)
+        for label in ("class-six", "class-outside", "level-last"):
+            self.assertEqual(by_name[label], (1, 0, 0, 1), label)
+        for label in ("vendor", "equip", "label"):
+            self.assertEqual(by_name[label], (5, 1, 1, 1), label)
+        for label in ("torment", "torment-bypass"):
+            self.assertEqual(by_name[label], (4, 0, 0, 1), label)
+
+    def test_legendary_weights_and_draws(self):
+        rows = self.trace("legendary")
+        # All singleton/empty requests must leave the RNG untouched. The next
+        # requests each consume one draw, regardless of the weighting scheme.
+        self.assertEqual(len({r[-2:] for r in rows[:22]}), 1)
+        draws = self.trace("rng")
+        self.assertEqual([r[-2:] for r in rows[22:22 + len(draws)]], [r[-2:] for r in draws])
+        for offset, (weights, choices) in enumerate([
+            ((0, 1, 2, 3), {1, 3}), ((0, 2, 1, 3, 2, 2), {1, 2, 3}),
+            ((0, 6, 1, 1), {1, 2}), ((0, 2, 1, 1, 2, 1), {1, 2, 3}),
+        ]):
+            samples = rows[22 + offset::4]
+            self.assertEqual({r[0] for r in samples}, choices)
+            for r in samples:
+                self.assertEqual(r[2:-2], weights)
+                self.assertEqual(r[1], int(offset == 0 and r[0] == 3))
+
     def test_typed_sno(self):
         self.assertEqual([r[0] for r in self.trace("sno")],
                          [-1, -1, -1, -1, 103, 103, 101, 102, 101, -1, -1, -1])

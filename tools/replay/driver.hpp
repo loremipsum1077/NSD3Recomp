@@ -31,6 +31,30 @@ int main() {
             now = d;
             Player player{0};
             std::cout << LootGetCatchupLootTreasureClass(&player);
+        } else if (op == "legendary") {
+            SharedLooteeParams p{};
+            int player, ignore, present, tag;
+            std::string label;
+            if (!(std::cin >> label >> p.nLevel >> player >> ignore >> season >> present
+                  >> handicap >> p.fIsVendor >> p.unk_50 >> tag >> p.nForcedILevel
+                  >> p.bDisableTormentCheck >> p.bDisableTormentDrops >> catalog.nItems)
+                || catalog.nItems < 0 || catalog.nItems > 8) return 2;
+            for (int i = 0; i < catalog.nItems; ++i) {
+                auto& item = catalog.ptItems[i];
+                auto& def = definitions[i];
+                if (!(std::cin >> item.gbid >> item.dwFlags >> item.nItemLevel >> item.eMinAct
+                      >> item.nSeasonRequiredToDrop >> def.nLegendaryDropWeight
+                      >> def.nClassLegendaryDropWeight[0] >> def.nClassLegendaryDropWeight[6])) return 2;
+                def.nItemLevel = item.nItemLevel;
+            }
+            actor = {};
+            gcd = {};
+            int id = sPickLegendary(present ? &actor : nullptr, p, player, tag, ITL_INVALID, ignore);
+            std::cout << id << " " << actor.values[ATTRIBUTE_RECEIVED_SEASONAL_LEGENDARY];
+            for (int i = 0; i < catalog.nItems; ++i) {
+                auto& row = gcd.arItemWeights[i];
+                if (row.nItemWeight) std::cout << " " << row.nItemIndex << " " << row.nItemWeight;
+            }
         } else if (op == "ancient") {
             LootSpecifier item{};
             auto& p = item.tLooteeParams;

@@ -7,10 +7,11 @@ import subprocess
 import sys
 import tempfile
 
+import legendary
 from oracle import Oracle, SHA256
 from source import build
 
-CASES = ("rng", "difficulty", "loot", "sno", "ancient")
+CASES = ("rng", "difficulty", "loot", "sno", "ancient", "legendary")
 
 
 def particle_key(name):
@@ -80,6 +81,8 @@ def commands(case, seed):
             for _ in range(32):
                 for index in range(16):
                     yield f"loot 30 {index} 100 100"
+        elif selected == "legendary":
+            yield from legendary.commands()
         elif selected == "ancient":
             yield from ancient_commands()
         elif selected == "sno":

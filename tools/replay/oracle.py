@@ -8,6 +8,8 @@ import platform
 import subprocess
 import sys
 
+import legendary
+
 # Public build fingerprint from NSDiablo3Decomp README. All offsets below are
 # specific to that ABI; never try them on another build or an unchecked input.
 SHA256 = "b462b3f68d0afc80eb2331b2b18c96a86046ef5a459bedc2439aa7959cfa13c5"
@@ -18,6 +20,7 @@ PLAYER = RAM + 0x1100
 GLOBALS = RAM + 0x10000
 NAME = RAM + 0x20000
 SPEC = RAM + 0x40000
+SEASONAL_ITEM = -0xae7
 RECEIVED = -0xa3e
 BEST_SOLO = RECEIVED - 0x51b
 END = RAM + 0xff000
@@ -52,6 +55,7 @@ class Oracle:
         self.loot_fixture()
         self.sno_fixture()
         self.ancient_fixture()
+        self.picker = legendary.Picker(self, BASE, RAM, RNG, RAM + 0x8000)
 
     def load(self, elf):
         for s in elf.iter_segments():
@@ -121,9 +125,10 @@ class Oracle:
             return {0: global_def, 1025: balance}[slot]
 
         def set_attr(actor, key, value):
-            if actor != RAM + 0x8000 or c_int32(key).value != RECEIVED:
+            attr = c_int32(key).value
+            if actor != RAM + 0x8000 or attr not in self.attributes or attr not in (RECEIVED, SEASONAL_ITEM):
                 raise ValueError("unexpected player attribute write")
-            self.attributes[RECEIVED] = value
+            self.attributes[attr] = value
             return 0
 
         def game_flag(name):
@@ -225,6 +230,8 @@ class Oracle:
                 level, index, next_time, self.now = map(int, args)
                 self.attributes = {-0xfc7: level, -0xfc7 + 0x51f: index, -0xfc7 + 0x520: next_time}
                 result = c_int32(self.call("_Z31LootGetCatchupLootTreasureClassP6Player", PLAYER)).value
+            elif op == "legendary":
+                result = self.picker.run(args, SEASONAL_ITEM)
             elif op == "ancient":
                 result = self.ancient(args)
             elif op == "sno":

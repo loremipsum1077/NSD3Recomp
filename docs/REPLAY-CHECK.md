@@ -29,7 +29,7 @@ the public 2.7.7 fingerprint in the Decomp README; the ABI offsets are not
 portable to other versions. On Apple silicon Unicorn needs the OS cache-size
 query to work. If a sandbox blocks it, use a regular local terminal.
 
-`--case` accepts `rng`, `difficulty`, `loot`, `sno`, `ancient` or `all` (default). The
+`--case` accepts `rng`, `difficulty`, `loot`, `sno`, `ancient`, `legendary` or `all` (default). The
 unsigned 32-bit seed accepts decimal or hex and resets **before each case**.
 `inputs.txt` includes the seed and fixture registrations. `decomp.txt` and
 `switch.txt` each contain one line per call: request, arrow, observed result,
@@ -48,6 +48,7 @@ failure or unsupported ELF is never counted as a pass.
 | loot | 515 | LootGetCatchupLootTreasureClass: low level, exhausted index, active cooldown, then 32 passes through 16 slots at the eligibility boundary. Checks guaranteed and random rolls, including whether a draw was consumed. Not the complete loot generator. |
 | sno | 12 | SNOFileLookupGUID on synthetic Actor and Particle maps. Distinguishes G_GoldPickup from G_Gold_Pickup (#144), wrong groups, case changes and misses. A separate source-only test checks the actual desktop registration generator with both names present. |
 | ancient | 213 | LootRollForAncientLegendary: 21 eligibility and reward scenarios, then 64 rounds of three seeded Ancient/Primal roll scenarios. Checks item rank, account binding, reward flag and RNG state. |
+| legendary | 278 | sPickLegendary: 22 boundary scenarios and 64 rounds of four weighted catalogs. Both implementations run the preliminary filter, class weighting, compact candidate list, weighted draw and seasonal receipt. |
 
 For loot the harness provides one actor, level/index/cooldown attributes, a clock
 and a pointer to the seeded RNG. GlobalSNOGet returns the selected **slot**;
@@ -79,6 +80,30 @@ including the eligibility checks, difficulty override, rift index clamp,
 random draws and seasonal first-reward branch. This is a separate test from
 `loot`; it does not yet link a treasure class to an item or roll affixes.
 
+### Reading a legendary trace
+
+`--case legendary` starts with a small, synthetic catalog. Read the numbers after
+the arrow as **chosen item ID** (−1 if none), **seasonal receipt flag**, zero or
+more **(original catalog index, positive weight)** pairs in selection order,
+then **RNG seed and carry**. Comparing the intermediate list catches weighting
+errors even when the final item happens to be identical. Empty and singleton
+pools require no draw. Multi-item cases cover both power-of-two and other
+weight totals, excluded entries between eligible ones and class overrides.
+
+Inputs after the label are lootee level, class, ignore-class flag, season, player
+present, difficulty, vendor, require equippable, label, forced level, skip Torment
+check, disallow Torment drops, then count. Each item has ID, flags, level, minimum
+act, required season, base weight, class-0 and class-6 multipliers.
+
+The C++ driver and guest run `sPickItem_PreliminaryFilterOut`,
+`sGetLegendaryItemDropWeightIfValidToDrop`, `sPickLegendary` and its inlined
+selection logic. The catalog, definition locks, label and item predicates, act,
+expansion and rift state are fixtures. The separate seasonal unlock predicate
+allows all items and the blacklist is empty. This tests whether the picker
+records a matching seasonal drop, **not** whether real content is unlocked.
+It does not connect the catch-up roll to a real catalog, generate stats or
+call the Ancient roll. See `legendary.hpp` and `legendary.py` for these limits.
+
 ## Source-only checks and CI
 
 ```sh
@@ -89,7 +114,7 @@ python3 -B -m unittest discover -s tools/replay -v
 ```
 
 The GitHub Actions job pins the public Decomp source revision, compiles and
-exercises the five C++ fixtures and tests the comparator and failure modes.
+exercises the six C++ fixtures and tests the comparator and failure modes.
 It requires neither Unicorn nor player data, uploads nothing and **does not**
 establish console parity. Run the local comparison against the Decomp revision
 under review. Record the two source revisions, seed, case, counts and exit code
