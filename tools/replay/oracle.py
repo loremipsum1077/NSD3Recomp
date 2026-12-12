@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 import affix
+import legendary
 
 # Public build fingerprint from NSDiablo3Decomp README. All offsets below are
 # specific to that ABI; never try them on another build or an unchecked input.
@@ -20,6 +21,7 @@ PLAYER = RAM + 0x1100
 GLOBALS = RAM + 0x10000
 NAME = RAM + 0x20000
 SPEC = RAM + 0x40000
+SEASONAL_ITEM = -0xae7
 RECEIVED = -0xa3e
 BEST_SOLO = RECEIVED - 0x51b
 END = RAM + 0xff000
@@ -51,10 +53,22 @@ class Oracle:
         self.load(ELFFile(image))
         with (decomp / "data/2.7.7/functions.csv").open() as f:
             self.symbols = {r["Name"]: int(r["Address"], 16) for r in csv.DictReader(f)}
-        self.affixes = affix.Picker(self, RAM, RNG)
+        self.affixes = affix.Picker(self, RAM)
         self.loot_fixture()
         self.sno_fixture()
         self.ancient_fixture()
+        self.picker = legendary.Picker(self, BASE, RAM, RAM + 0x8000)
+
+        def lock(handle, table):
+            group, = struct.unpack("<i", self.cpu.mem_read(handle, 4))
+            if group == 2:
+                return self.picker.balance_lock(handle, table)
+            if group == 8:
+                return self.affixes.balance_lock(handle, table)
+            raise ValueError("unexpected balance group")
+
+        self.hook(self.symbols["_Z15SGameGlobalsGetv"], lambda: RNG - 0x1c8, 0)
+        self.hook(self.symbols["_Z7GBLockRRK8GBHandleRPK21GameBalanceDefinitionRKi"], lock, 2)
 
     def load(self, elf):
         for s in elf.iter_segments():
@@ -124,9 +138,10 @@ class Oracle:
             return {0: global_def, 1025: balance}[slot]
 
         def set_attr(actor, key, value):
-            if actor != RAM + 0x8000 or c_int32(key).value != RECEIVED:
+            attr = c_int32(key).value
+            if actor != RAM + 0x8000 or attr not in self.attributes or attr not in (RECEIVED, SEASONAL_ITEM):
                 raise ValueError("unexpected player attribute write")
-            self.attributes[RECEIVED] = value
+            self.attributes[attr] = value
             return 0
 
         def game_flag(name):
@@ -230,6 +245,8 @@ class Oracle:
                 level, index, next_time, self.now = map(int, args)
                 self.attributes = {-0xfc7: level, -0xfc7 + 0x51f: index, -0xfc7 + 0x520: next_time}
                 result = c_int32(self.call("_Z31LootGetCatchupLootTreasureClassP6Player", PLAYER)).value
+            elif op == "legendary":
+                result = self.picker.run(args, SEASONAL_ITEM)
             elif op == "ancient":
                 result = self.ancient(args)
             elif op == "sno":

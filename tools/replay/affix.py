@@ -33,7 +33,7 @@ def commands():
 
 
 class Picker:
-    def __init__(self, oracle, ram, rng):
+    def __init__(self, oracle, ram):
         self.oracle = oracle
         self.cpu = oracle.cpu
         self.spec = ram + 0x60000
@@ -54,8 +54,8 @@ class Picker:
             oracle.pointer(table, 0)
             return self.rows + key * 0x200
 
-        oracle.hook(oracle.symbols["_Z15SGameGlobalsGetv"], lambda: rng - 0x1c8, 0)
-        oracle.hook(oracle.symbols["_Z7GBLockRRK8GBHandleRPK21GameBalanceDefinitionRKi"], lock, 2)
+        self.balance_lock = lock
+
         oracle.hook(oracle.symbols["_Z10GBIDExistsii"], exists, 2)
 
     def run(self, args):
