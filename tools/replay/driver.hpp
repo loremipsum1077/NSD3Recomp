@@ -31,6 +31,21 @@ int main() {
             now = d;
             Player player{0};
             std::cout << LootGetCatchupLootTreasureClass(&player);
+        } else if (op == "ancient") {
+            LootSpecifier item{};
+            auto& p = item.tLooteeParams;
+            std::string label;
+            int looter;
+            if (!(std::cin >> label >> item.hGBItem.gbid >> item.nLegendaryItemLevel
+                  >> p.fIsCrafter >> p.nLevel >> p.bForceCrafterAncientLegendaryChance
+                  >> handicap >> p.nAncientChanceHandicapLevelOverride >> p.nTieredLootRunLevel
+                  >> seasonal >> players >> failed >> actor.values[ATTRIBUTE_TIERED_RIFT_PRIMAL_RECEIVED]
+                  >> actor.values[ATTRIBUTE_HIGHEST_SOLO_RIFT_LEVEL] >> looter
+                  >> p.bDisableAncientDrops >> p.bDisablePrimalAncientDrops)) return 2;
+            if (handicap > 19 || p.nAncientChanceHandicapLevelOverride > 19) return 2;
+            LootRollForAncientLegendary(item, looter);
+            std::cout << item.eAncientRank << " " << item.fAccountBound << " "
+                      << actor.values[ATTRIBUTE_TIERED_RIFT_PRIMAL_RECEIVED];
         } else if (op == "sno") {
             std::string name;
             if (!(std::cin >> a >> name) || (a != 27 && a != 1)) return 2;
