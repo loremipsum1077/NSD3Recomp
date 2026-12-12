@@ -33,6 +33,16 @@ void d3_frame_log_frame_at(double now, const char * renderer, int width, int hei
 void d3_frame_log_end(void);
 // Writes out the lines queued so far (they are written on a thread of their own). Any thread.
 void d3_frame_log_flush(void);
+// A line for the log (printf's format, up to 1 KB), written by the same thread as the frame
+// log's and in order with them, whether or not that log is on. For lines printed while the game
+// loads (src/mods/loose_files.cpp): stderr is unbuffered, and a few lines printed there at
+// once cost the loading thread milliseconds, more on a slow or synced drive (issue 304).
+// Any thread.
+void d3_log_later(const char * format, ...)
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((format(printf, 1, 2)))
+#endif
+    ;
 
 #ifdef __cplusplus
 }
