@@ -2,6 +2,7 @@
 #include "host/frame_log.h"
 #include "host/game_clock.h"
 #include "host/startup.h"
+#include "compat/d3_host_string.h"
 #include "compat/d3_mod_settings.h"
 
 #include <stdarg.h>
@@ -39,17 +40,18 @@ const int kBucketCount = sizeof kBuckets / sizeof kBuckets[0] + 1;
 // Lines are written by a thread of their own, each in one fwrite: stderr is unbuffered, and
 // fprintf to it from the presenting thread wrote a character at a time, which slowed the
 // next frame enough to show up as a stutter of its own (PR 87's test on Windows).
-// Never destroyed: destroying the condition variable while the writer waits on it hangs a
-// process that ends with exit().
+// The queue is on the host's heap, not the game's (compat/d3_host_string.h): other host code
+// queues lines here while the game loads (d3_log_later). Never destroyed: destroying the
+// condition variable while the writer waits on it hangs a process that ends with exit().
 std::mutex & g_queueLock = *new std::mutex;
 std::mutex & g_writeLock = *new std::mutex;
 std::condition_variable & g_queued = *new std::condition_variable;
-std::string & g_queue = *new std::string;
+d3::HostString & g_queue = *new (d3::HostAllocator<d3::HostString>().allocate(1)) d3::HostString;
 
 void WriteQueued()
 {
     std::lock_guard<std::mutex> writing(g_writeLock);    // keeps the lines in order with Drain
-    std::string lines;
+    d3::HostString lines;
     {
         std::lock_guard<std::mutex> lock(g_queueLock);
         lines.swap(g_queue);
@@ -73,20 +75,25 @@ void Writer()
     }
 }
 
-void Emit(const char * format, ...)
+void EmitV(const char * format, va_list args)
 {
     static std::once_flag s_started;
     std::call_once(s_started, [] { std::thread(Writer).detach(); });
     char line[1024];
-    va_list args;
-    va_start(args, format);
     vsnprintf(line, sizeof line, format, args);
-    va_end(args);
     {
         std::lock_guard<std::mutex> lock(g_queueLock);
         g_queue += line;
     }
     g_queued.notify_one();
+}
+
+void Emit(const char * format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    EmitV(format, args);
+    va_end(args);
 }
 
 // Writes what is queued now, on this thread (at exit, which does not wait for the writer).
@@ -418,6 +425,14 @@ extern "C" void d3_frame_log_frame(const char * renderer, int width, int height,
 extern "C" void d3_frame_log_flush(void)
 {
     Drain();
+}
+
+extern "C" void d3_log_later(const char * format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    EmitV(format, args);
+    va_end(args);
 }
 
 extern "C" void d3_frame_log_end(void)

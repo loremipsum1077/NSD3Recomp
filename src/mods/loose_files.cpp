@@ -63,6 +63,7 @@
 // and ScriptUtil.cpp's PlayerWarpToWorld to ask D3ModDuelWorld where a warp goes. Sound
 // files, which the game opens by path (a bank's samples are files beside it,
 // SoundBank/<bank>/0000.ogg), are found through d3_loose_sound_path.
+#include "d3_host_string.h"
 #include "X/Common/Definitions/Definitions.h"
 #include "X/Common/Game.h"
 #include "X/Common/GlobalSNO.h"
@@ -98,6 +99,9 @@ extern "C" void d3_fs_set_header_fixup(bool (*fixup)(const char *, unsigned char
 extern "C" void d3_fs_keep_small_files(const char * folder, const char * suffix, long long maxFile, long long maxAll);  // src/nn/fs/fs.cpp
 static bool sLoosePs4Header(const char * szPath, unsigned char aHeader[16]);
 extern "C" int d3_fs_list_files(const char * folder, void (*found)(const char * relative, void * context), void * context);  // src/nn/fs/fs.cpp
+// Lines printed while the game loads go to the log's writer thread (src/host/frame_log.h):
+// stderr is unbuffered, and printing there cost the loading thread milliseconds (issue 304).
+extern "C" void d3_log_later(const char * format, ...);
 extern "C" int d3_pack_find(const char * path, int * fd, long long * offset, long long * size);  // src/host/pack.h
 LPCSTR SNOGroupGetName(const SNOGroup snoGroup);                      // X/Common/SNO/SNOGroups.cpp
 LPCSTR SNOGetGroupExtension(SNOGroup snoGroup);                       // X/Common/SNO/SNOGroups.cpp
@@ -135,7 +139,7 @@ static const std::string & sLooseFolder()
 
 // A path in the folder as sLooseHas keys it: '/' between names, and without case on Windows and
 // macOS, whose drives usually ignore it.
-static std::string sLooseKey(std::string sPath)
+static d3::HostString sLooseKey(d3::HostString sPath)
 {
     for (char & c : sPath)
     {
@@ -158,15 +162,15 @@ static std::string sLooseKey(std::string sPath)
 // each new area on Windows. The folder does not change while the game runs.
 static void sLooseListed(const char * szRelative, void * pContext)
 {
-    static_cast<std::unordered_set<std::string> *>(pContext)->insert(sLooseKey(szRelative));
+    static_cast<d3::HostStringSet *>(pContext)->insert(sLooseKey(szRelative));
 }
 
-static const std::unordered_set<std::string> & sLooseDiskFiles()
+static const d3::HostStringSet & sLooseDiskFiles()
 {
-    static std::unordered_set<std::string> * spFiles;
+    static d3::HostStringSet * spFiles;
     static std::once_flag tOnce;
     std::call_once(tOnce, [] {
-        std::unordered_set<std::string> * pFiles = new std::unordered_set<std::string>;
+        d3::HostStringSet * pFiles = new (d3::HostAllocator<d3::HostStringSet>().allocate(1)) d3::HostStringSet;
         const std::string & sFolder = sLooseFolder();
         if (!sFolder.empty())
         {
@@ -178,7 +182,7 @@ static const std::unordered_set<std::string> & sLooseDiskFiles()
 }
 
 // Whether the folder has a file, in its archive (data.d3pack, src/host/pack.h) or on disk.
-static bool sLooseHas(const std::string & sFull)
+static bool sLooseHas(const d3::HostString & sFull)
 {
     int fd;
     long long llOffset, llSize;
@@ -187,13 +191,18 @@ static bool sLooseHas(const std::string & sFull)
         return true;
     }
     const std::string & sFolder = sLooseFolder();
-    if (!sFolder.empty() && sFull.size() > sFolder.size() + 1 && sFull.compare(0, sFolder.size(), sFolder) == 0 &&
+    if (!sFolder.empty() && sFull.size() > sFolder.size() + 1 && sFull.compare(0, sFolder.size(), sFolder.c_str()) == 0 &&
         sFull[sFolder.size()] == '/')
     {
         return sLooseDiskFiles().count(sLooseKey(sFull.substr(sFolder.size() + 1))) != 0;
     }
     struct stat st;
     return stat(sFull.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
+static bool sLooseHas(const std::string & sFull)
+{
+    return sLooseHas(d3::HostString(sFull.c_str(), sFull.size()));
 }
 
 // <Group>/<locale>/<sno><ext> for the game's language, or <Group>/<sno><ext>, whichever the
@@ -207,12 +216,18 @@ static bool sLooseFind(int32 snoGroup, uint32 uGuid, char * szFile, size_t nSize
     }
     snprintf(szFile, nSize, "%s/%s/%u%s", SNOGroupGetName(snoGroup), XLocaleToString(UnicodeText::GetCurrentLocale()), uGuid,
              SNOGetGroupExtension(snoGroup));
-    if (sLooseHas(sFolder + "/" + szFile))
+    d3::HostString sFull(sFolder.c_str(), sFolder.size());
+    sFull += '/';
+    const size_t uBase = sFull.size();
+    sFull += szFile;
+    if (sLooseHas(sFull))
     {
         return true;
     }
     snprintf(szFile, nSize, "%s/%u%s", SNOGroupGetName(snoGroup), uGuid, SNOGetGroupExtension(snoGroup));
-    return sLooseHas(sFolder + "/" + szFile);
+    sFull.resize(uBase);
+    sFull += szFile;
+    return sLooseHas(sFull);
 }
 
 // The hideout's files (src/mods/hideout.cpp), which that mod makes as the game starts.
@@ -249,7 +264,10 @@ BOOL D3ModSnoOverride(int32 snoGroup, uint32 uGuid, LPCSTR szName, FileReference
         {
             break;
         }
-        if (!sLooseHas(sFolder + "/" + szFile))
+        d3::HostString sFull(sFolder.c_str(), sFolder.size());
+        sFull += '/';
+        sFull += szFile;
+        if (!sLooseHas(sFull))
         {
             continue;
         }
@@ -258,7 +276,7 @@ BOOL D3ModSnoOverride(int32 snoGroup, uint32 uGuid, LPCSTR szName, FileReference
         static const char * szLog = getenv("D3_LOOSE_LOG");
         if (szLog && *szLog)
         {
-            fprintf(stderr, "loose: %s\n", szFile);
+            d3_log_later("loose: %s\n", szFile);
         }
         FileReferenceInit(tRef, szPath);
         return TRUE;
@@ -418,7 +436,7 @@ extern "C" const char * d3_loose_sound_path(const char * szPath)
     static const char * szLog = getenv("D3_LOOSE_LOG");
     if (szLog && *szLog)
     {
-        fprintf(stderr, "loose: %s\n", sFull.c_str() + sFolder.size() + 1);   // the copy taken
+        d3_log_later("loose: %s\n", sFull.c_str() + sFolder.size() + 1);   // the copy taken
     }
     return szOut;
 }
@@ -460,7 +478,7 @@ extern "C" LPCSTR D3ModLooseFile(LPCSTR szPath)
     static const char * szLog = getenv("D3_LOOSE_LOG");
     if (szLog && *szLog)
     {
-        fprintf(stderr, "loose: %s\n", sFile.c_str());
+        d3_log_later("loose: %s\n", sFile.c_str());
     }
     return szOut;
 }
@@ -527,7 +545,7 @@ static void sLooseLoadNow(int32 snoGroup, uint32 uGuid)
     {
         char szFile[512];
         const bool bFound = sLooseFind(snoGroup, uGuid, szFile, sizeof szFile);
-        fprintf(stderr, "loose: loading %s took %.0f ms\n", bFound ? szFile : "a file", flMs);
+        d3_log_later("loose: loading %s took %.0f ms\n", bFound ? szFile : "a file", flMs);
     }
     std::lock_guard<std::mutex> tLock(sLooseMutex);
     LooseState & tState = sLooseStateLocked(snoGroup, uGuid);
@@ -645,7 +663,7 @@ void D3ModLooseUpdate(BOOL nMode)
             if (tTook > std::chrono::milliseconds(50))
             {
                 std::lock_guard<std::mutex> tLock(sLooseMutex);
-                fprintf(stderr, "loose: read-ahead update (mode %d) took %.0f ms for %d files, %zu still waiting\n",
+                d3_log_later("loose: read-ahead update (mode %d) took %.0f ms for %d files, %zu still waiting\n",
                         static_cast<int>(nMode), std::chrono::duration<double, std::milli>(tTook).count(), nLoaded,
                         sLoosePending.size());
             }
