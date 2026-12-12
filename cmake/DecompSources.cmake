@@ -811,6 +811,38 @@ d3_patch_source_lines("X/Common/Game.cpp"
     [=[    GameCheckForQueuedGameStart(); d3_game_pause_frame(]=]
     [=[    { static BOOL s_bD3GameSet = FALSE; if (!s_bD3GameSet) { s_bD3GameSet = TRUE; SNOPreload::D3ModPreloadGameSet(); } }
     GameCheckForQueuedGameStart(); d3_game_pause_frame(]=])
+# Entering a game, SNOPreload::InitializeForGame also waits for the act's always-loaded sets,
+# about 1.6 s with a cold cache, and the game's subsystems for their files (the UI's, 0.2 s),
+# before the game counts as set up; the loading screen is up, but the game redraws it only
+# once it is (CGameLoadingScreenCanProgress), so it stood still, its icons frozen. Their waits
+# are now kept for later: the files are asked for at the same point,
+# and the game waits for them just after it counts as set up, redrawing the loading screen
+# meanwhile as it does for the rest of the load. Anything the game needs from them before then
+# is loaded when it is needed, as any file not yet loaded is.
+d3_patch_source_lines("X/Client/SNOManager.cpp"
+    [=[BOOL WaitForSNOs(const SNONameArray & container, SNOName * ptSNONameReason, BOOL fIgnoreExpiredLoadingScreen) {]=]
+    [=[static BOOL s_bD3DeferWaits = FALSE;
+static SNONameArray s_tD3Deferred;
+void D3ModDeferWaits(BOOL bDefer) { s_bD3DeferWaits = bDefer; }
+void D3ModWaitDeferred()
+{
+    if (!s_tD3Deferred.empty()) { SNONameArray tWait; tWait.swap(s_tD3Deferred); s_tImpl.WaitForSNOs(tWait, NULL, TRUE); }
+}
+BOOL WaitForSNOs(const SNONameArray & container, SNOName * ptSNONameReason, BOOL fIgnoreExpiredLoadingScreen) {
+    if (s_bD3DeferWaits) { for (uint32 i = 0; i < container.size(); ++i) s_tD3Deferred.push_back(container[i]); return FALSE; }]=])
+d3_patch_source_lines("X/Client/CGame.cpp"
+    [=[void CGameInitializeGame(const GameParams & tParams) {]=]
+    [=[namespace SNOManager { void D3ModDeferWaits(BOOL bDefer); void D3ModWaitDeferred(); }
+void CGameInitializeGame(const GameParams & tParams) {]=])
+d3_patch_source_lines("X/Client/CGame.cpp"
+    [=[        SNOPreload::InitializeForGame();]=]
+    [=[        SNOManager::D3ModDeferWaits(TRUE); SNOPreload::InitializeForGame();]=])
+d3_patch_source_lines("X/Client/CGame.cpp"
+    [=[        SubsystemsInitialize(sgtCGameSubsystems, sgnNumCGameSubsystems);]=]
+    [=[        SubsystemsInitialize(sgtCGameSubsystems, sgnNumCGameSubsystems); SNOManager::D3ModDeferWaits(FALSE);]=])
+d3_patch_source_lines("X/Client/CGame.cpp"
+    [=[        UI_GameInitialized();]=]
+    [=[        UI_GameInitialized(); SNOManager::D3ModWaitDeferred();]=])
 # Which files each file needs, as the game's updates list it, is looked up in a table of 256
 # lists. The updates list tens of thousands of files (2.6.0's alone 78,354 in the PS4's data),
 # and working out what a world needs held the prefetcher's lock, and the frames with it, for
