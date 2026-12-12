@@ -287,6 +287,14 @@ the stash. Choose mods in the game.
     side, on every renderer (Options > Video > Shadow detail). Unset, the Graphics mod's
     `Shadows` item picks 2048, or 1024 without it. 4096 gives the sharpest shadow edges and
     takes about 300 MB more graphics memory than 1024.
+  - `texture_cache` (-1, 0, or 1 to 64; at the next start): how much the textures' cache may
+    hold (Options > Video > Texture cache). With the PS4's textures the Switch's 1.2 GB fills
+    up, and each new texture then throws out an older one, which shows as hitches after a
+    change of act. Unset or -1 (Auto) caches 3 GB on a computer with less than 24 GB of
+    memory and a fifth of its memory from there, up to 6 GB (at 32 GB), never more than a
+    fifth; `0` (Fixed) caches 3 GB whatever the memory; 1 to 64 caches that many GB. The cache takes memory
+    only as it fills. d3.log names the amount ("textures: cache up to ..."). Builds with the
+    Switch's textures, and phones and tablets, always keep the Switch's amount.
   - `fxaa` (on by default, every renderer): the game's own FXAA pass. Turning it off gives
     a sharper picture, which suits MSAA or a big render size.
   `tools/vk_post_test.cpp` tries the FSR, RCAS and filter passes without the game, on Linux

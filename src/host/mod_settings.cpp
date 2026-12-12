@@ -28,6 +28,9 @@
 #include <shellapi.h>
 #elif defined(__APPLE__)
 #include <crt_externs.h>
+#include <sys/sysctl.h>
+#else
+#include <unistd.h>
 #endif
 
 #include <atomic>
@@ -38,6 +41,24 @@
 #include <vector>
 
 extern "C" const char * d3_save_dir(void);  // src/nn/fs/fs.cpp
+
+// The computer's memory in bytes, 0 if unknown (src/mods/settings_game.cpp sizes the textures'
+// cache from it).
+extern "C" unsigned long long d3_host_ram_bytes(void)
+{
+#if defined(_WIN32)
+    MEMORYSTATUSEX tStatus;
+    tStatus.dwLength = sizeof tStatus;
+    return GlobalMemoryStatusEx(&tStatus) ? tStatus.ullTotalPhys : 0;
+#elif defined(__APPLE__)
+    unsigned long long ullBytes = 0;
+    size_t nSize = sizeof ullBytes;
+    return sysctlbyname("hw.memsize", &ullBytes, &nSize, nullptr, 0) == 0 ? ullBytes : 0;
+#else
+    const long nPages = sysconf(_SC_PHYS_PAGES), nPage = sysconf(_SC_PAGE_SIZE);
+    return nPages > 0 && nPage > 0 ? static_cast<unsigned long long>(nPages) * static_cast<unsigned long long>(nPage) : 0;
+#endif
+}
 
 namespace {
 

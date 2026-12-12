@@ -2,6 +2,9 @@
 // (src/compat/d3_mod_settings.h; cmake/DecompSources.cmake).
 #include <math.h>
 #include <stddef.h>
+#include <stdio.h>
+
+extern "C" unsigned long long d3_host_ram_bytes(void);  // src/host/mod_settings.cpp
 
 // The shadow map's size in texels a side (setting shadow_size, at the next start): 1024 (the
 // Switch's), 2048 or 4096. Unset, the Graphics mod's Shadows item picks 2048 (on) or 1024.
@@ -110,3 +113,51 @@ float D3ModMenuFOV(float aFOV, float flAspectRatio)
     return aFOV;
 }
 
+// The most the textures' cache (the GPU heap, X/Client/Gfx/NX64/NX64NVNCore.cpp) may hold
+// (issue 304). The Switch's 1.18 GB filled up with the PS4's textures (the PS4's data,
+// D3_NO_SWITCH, or the PS4 pack's Textures part), and each texture that did not fit then
+// purged the cache one texture at a time: 100 to 170 ms of the frames after a change of act. 3 GB
+// held every texture of a run from New Tristram through a rift, Act II and Act V and back to
+// Act II with no purge; the heap takes memory only as it fills, so the cost is what is cached:
+// about 1 GB more on that run. A PC with more memory may cache more, for longer sessions across
+// more areas: 3 GB below 24 GB of memory (16 GB PCs, the Steam Deck), a fifth of it from there,
+// up to 6 GB (at 32 GB); never more than a fifth of the memory, nor less than the Switch's
+// amount. The setting texture_cache (Options > Video > Texture cache, at the next start) picks
+// another: 0 (Fixed) 3 GB whatever the memory, 1 to 64 that many GB; unset or -1 is the above. The
+// amount is logged once ("textures: cache up to ..."). Phones and tablets keep the Switch's
+// amount.
+size_t D3ModTextureCacheBudget()
+{
+    const unsigned long long kSwitch = 0x49c00000ULL;
+#if (defined(D3_NO_SWITCH) || defined(D3_PS4_TEXTURES)) && !defined(__ANDROID__) && !defined(D3_IOS)
+    static unsigned long long s_ullBudget;
+    if (!s_ullBudget)
+    {
+        const unsigned long long kGB = 1ULL << 30;
+        const unsigned long long ullRam = d3_host_ram_bytes();
+        const int nSetting = d3_mod_start_int("texture_cache", -1);
+        unsigned long long ullBudget = 3 * kGB;
+        if (nSetting == 0)
+        {
+            ullBudget = 3 * kGB;
+        }
+        else if (nSetting > 0 && nSetting <= 64)
+        {
+            ullBudget = static_cast<unsigned long long>(nSetting) * kGB;
+        }
+        else if (ullRam)
+        {
+            ullBudget = ullRam >= 24 * kGB ? ullRam / 5 : 3 * kGB;
+            ullBudget = ullBudget < 6 * kGB ? ullBudget : 6 * kGB;
+            ullBudget = ullBudget < ullRam / 5 ? ullBudget : ullRam / 5;
+            ullBudget = ullBudget > kSwitch ? ullBudget : kSwitch;
+        }
+        fprintf(stderr, "textures: cache up to %.1f GB (%.0f GB of memory)\n", ullBudget / double(kGB),
+                ullRam / double(kGB));
+        s_ullBudget = ullBudget;
+    }
+    return static_cast<size_t>(s_ullBudget);
+#else
+    return static_cast<size_t>(kSwitch);
+#endif
+}

@@ -183,6 +183,8 @@ static const char * const kD3ModVideoRows[][3] = {
      "Uses more detailed textures, so ground and walls blur less."},
     {"Shadow detail", "set* shadow_size 1024=1024 (console)|-1=2048|4096",
      "Sharper shadow edges at higher sizes. 4096 uses about 300 MB more graphics memory."},
+    {"Texture cache", "set* texture_cache -1=Auto|0=Fixed",
+     "How many textures stay loaded. Auto keeps more on PCs with more memory, so returning to an area hitches less. Fixed keeps 3 GB."},
     {"Reflections", "item* graphics Reflections",
      "Turns on the game's reflections, which consoles leave off."},
     {"Sharpen", "item graphics Sharpen",
@@ -502,6 +504,14 @@ static inline bool sRowShown(const char * szCommand)
     {
 #if defined(D3_IOS) || defined(__ANDROID__)
         return false;   // the whole screen, always
+#else
+        return true;
+#endif
+    }
+    if (strcmp(tRow.szName, "texture_cache") == 0)
+    {
+#if defined(D3_IOS) || defined(__ANDROID__)
+        return false;   // the Switch's size, always (src/mods/settings_game.cpp)
 #else
         return true;
 #endif

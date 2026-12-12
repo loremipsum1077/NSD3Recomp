@@ -161,6 +161,14 @@
       "defaults": { "shadow_size": "-1" }
     },
     {
+      "id": "texture_cache", "label": "Texture cache", "group": "Display", "help": "How many textures stay loaded. Auto keeps more on PCs with more memory (3 GB on 16 GB, up to 6 GB on 32 GB or more), so returning to an area hitches less. Fixed keeps 3 GB with the PS4's textures. With the Switch's textures both keep the console's 1.2 GB. Takes effect at the next start.",
+      "choices": [
+        { "label": "Auto", "set": { "texture_cache": "-1" } },
+        { "label": "Fixed", "set": { "texture_cache": "0" } }
+      ],
+      "defaults": { "texture_cache": "-1" }
+    },
+    {
       "id": "fxaa", "label": "FXAA", "group": "Display", "help": "The game's own edge smoothing. Off is sharper, with jagged edges.",
       "choices": [
         { "label": "On", "set": { "fxaa": "1" } },
