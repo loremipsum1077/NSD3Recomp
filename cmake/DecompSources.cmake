@@ -755,6 +755,20 @@ if(NOT (D3_NO_SWITCH AND D3_MOD_LOOSE_FILES) AND NOT _ps4_parts_lower MATCHES "(
         --replace "dwResolutionFlags = 1 << FCR_1080P_BIT;" "dwResolutionFlags = 1 << (*d3_mod_start_str(\"render_size\") ? FCR_900P_BIT : FCR_1080P_BIT);")
 endif()
 
+# Issue 304: entering a game, InitializeForGame asks for the game's always-loaded set (the
+# Misc\*.game.dat lists; with the PS4's data 1,553 shaders among them) and waits for all of
+# it, so the main thread loaded it then: about 400 ms of the hitch as the loading screen comes
+# up. The app now also asks for that set at start, at low priority and without waiting, so it
+# loads in the background behind the title screen and the menus and stays loaded; entering a
+# game finds it there.
+d3_patch_source_lines("X/Client/SNOPreload.cpp"
+    [=[void Impl::InitializeForApp()]=]
+    [=[static void sGenerateAlwaysLoadedForGame(SNONameArray & tContainer);
+void Impl::InitializeForApp()]=])
+d3_patch_source_lines("X/Client/SNOPreload.cpp"
+    [=[        SNOManager::AddRequireSNOs(SNOManager::SC_APP, tMediumContainer, SNOFilesAsyncPriority_Medium);]=]
+    [=[        SNOManager::AddRequireSNOs(SNOManager::SC_APP, tMediumContainer, SNOFilesAsyncPriority_Medium);
+        { SNONameArray tGameSet; sGenerateAlwaysLoadedForGame(tGameSet); SNOManager::AddRequireSNOs(SNOManager::SC_APP, tGameSet, SNOFilesAsyncPriority_Low); }]=])
 # Which files each file needs, as the game's updates list it, is looked up in a table of 256
 # lists. The updates list tens of thousands of files (2.6.0's alone 78,354 in the PS4's data),
 # and working out what a world needs held the prefetcher's lock, and the frames with it, for
