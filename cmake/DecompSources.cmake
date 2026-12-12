@@ -2311,6 +2311,60 @@ if(D3_MOD_LOOSE_FILES)
             if (const void * lpLoaded = LockR(sno, TRUE))
                 return lpLoaded;
         ptDefData = HandleError<false>(sno, FALSE, FALSE);]=])
+    # Issue 304: D3_LOOSE_WORKER=1 loads the folder's textures, models and fonts on a thread of
+    # their own, as the console's loader thread loads its own in place (src/mods/loose_files.cpp).
+    # Those groups' lists of loaded files have no lock of their own, so a thread that loads or
+    # drops one of their files takes the mod's (D3ModDefLock; nothing unless that thread is on),
+    # and the game's cancelling of its reads also stops that thread's (CancelAllActivePrefetches).
+    d3_patch_source_lines("X/Common/Definitions/Definitions.cpp"
+        [=[Blizzard::Lock::RMutex GroupDefinition::stGlobalCacheLock[2];]=]
+        [=[void D3ModDefLock(int32 snoGroup);
+void D3ModDefUnlock(int32 snoGroup);
+struct D3ModDefGuard { int32 snoGroup; D3ModDefGuard(int32 g) : snoGroup(g) { D3ModDefLock(g); } ~D3ModDefGuard() { D3ModDefUnlock(snoGroup); } };
+Blizzard::Lock::RMutex GroupDefinition::stGlobalCacheLock[2];]=])
+    d3_patch_source_lines("X/Common/Definitions/Definitions.cpp"
+        [=[    sLoad(sno, FALSE, fWritable, fLockCanFail, lpDefinition, idDefinition, fThreadSafe, fForPreload);
+    if (lpDefinition == NULL)
+    {
+
+        Purge(sno, FALSE, FALSE, FALSE, GLOBALCACHE_MAIN);]=]
+        [=[    D3ModDefLock(GetGroup());
+    sLoad(sno, FALSE, fWritable, fLockCanFail, lpDefinition, idDefinition, fThreadSafe, fForPreload);
+    if (lpDefinition != NULL)
+        D3ModDefUnlock(GetGroup());
+    if (lpDefinition == NULL)
+    {
+
+        Purge(sno, FALSE, FALSE, FALSE, GLOBALCACHE_MAIN);
+        D3ModDefUnlock(GetGroup());]=])
+    d3_patch_source_lines("X/Common/Definitions/Definitions.cpp"
+        [=[BOOL GroupDefinition::Purge(const SNO sno, BOOL fAlreadyProtected, BOOL fFromAutoPurge, BOOL fMemoryIsCritical, GlobalCacheType eType)
+{]=]
+        [=[BOOL GroupDefinition::Purge(const SNO sno, BOOL fAlreadyProtected, BOOL fFromAutoPurge, BOOL fMemoryIsCritical, GlobalCacheType eType)
+{
+    D3ModDefGuard tD3ModDefGuard(GetGroup());]=])
+    d3_patch_source_lines("X/Common/Definitions/Definitions.cpp"
+        [=[void DefinitionPurgeNonRequired()
+{]=]
+        [=[void DefinitionPurgeNonRequired()
+{
+    D3ModDefGuard tD3ModDefGuard(-1);]=])
+    # Whether the main thread has already waited on its files this frame (its wait loops call
+    # SetHasBlockedThisFrame, then Prefetch::Update): it then loads the loading thread's files too.
+    d3_patch_source_lines("X/Client/SNOManager.cpp"
+        [=[void SetHasBlockedThisFrame() {
+    s_tImpl.SetHasBlockedThisFrame();
+}]=]
+        [=[void SetHasBlockedThisFrame() {
+    s_tImpl.SetHasBlockedThisFrame();
+}
+BOOL D3ModHasBlockedThisFrame() {
+    return s_tImpl.HasBlockedThisFrame();
+}]=])
+    d3_patch_source_lines("X/Client/Prefetch.cpp"
+        [=[    SNOFilesAsyncWaitForInPlaceLock();]=]
+        [=[    SNOFilesAsyncWaitForInPlaceLock();
+    { void D3ModLooseWorkerCancel(); D3ModLooseWorkerCancel(); }]=])
     list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/loose_files.cpp")
 endif()
 

@@ -69,6 +69,7 @@
 #include "X/Common/GlobalSNO.h"
 #include "X/Common/SNO/SNOFiles.h"
 #include "X/Common/SNO/SNOGroups.h"
+#include "X/Common/ThreadGlobals.h"
 #include "X/Sigma/Files/XFiles.h"
 #include "X/Sigma/UnicodeText.h"
 #include "X/Sigma/TypeDescriptor/TypeDescriptor.h"
@@ -84,7 +85,9 @@
 #include <deque>
 #include <thread>
 #include <chrono>
+#include <condition_variable>
 #include <mutex>
+#include <pthread.h>
 #include <random>
 #include <string>
 #include <unordered_map>
@@ -522,6 +525,9 @@ extern "C" void d3_fs_preload_wait(const char * path);
 extern "C" void d3_fs_preload_drop(const char * path);
 extern "C" int d3_fs_preload_begun(const char * path);
 
+// The loading thread (below) is this thread.
+static thread_local bool stbLoadingThread = false;
+
 // Loads a file of the folder now, on the calling thread (its bytes come from memory when it was
 // read ahead), and notes whether it loaded.
 static void sLooseLoadNow(int32 snoGroup, uint32 uGuid)
@@ -545,7 +551,8 @@ static void sLooseLoadNow(int32 snoGroup, uint32 uGuid)
     {
         char szFile[512];
         const bool bFound = sLooseFind(snoGroup, uGuid, szFile, sizeof szFile);
-        d3_log_later("loose: loading %s took %.0f ms\n", bFound ? szFile : "a file", flMs);
+        d3_log_later("loose: loading %s took %.0f ms%s\n", bFound ? szFile : "a file", flMs,
+                     stbLoadingThread ? " (on the loading thread)" : "");
     }
     std::lock_guard<std::mutex> tLock(sLooseMutex);
     LooseState & tState = sLooseStateLocked(snoGroup, uGuid);
@@ -562,6 +569,255 @@ struct LoosePending
     std::string sPath;
 };
 static std::deque<LoosePending> sLoosePending;
+
+// ---- the loading thread (issue 304) ----
+// The console's own loader thread (SNOFilesAsync.cpp, sAsyncThreadLoop) loads the textures,
+// models (Appearance), fonts, animations and collision meshes it has read itself, "in place",
+// rather than leaving them to the main thread. The files of the folder skip that thread, so
+// all of them were loaded on the main thread (D3ModLooseUpdate): with the PS4's data, where
+// every texture is a file of the folder, that was most of the hitch on arriving in an area.
+// D3_LOOSE_WORKER=1 loads the textures, models and fonts of the folder on a thread of their
+// own instead, as the console does. (Not animations and collision meshes: those share the
+// definitions' common cache, which other threads purge under a lock of their own.)
+//
+// The game guards those groups' files being loaded with locks of its own (the group's pending
+// lock, then its map lock). On top of them one lock of ours (D3ModDefLock) is held by whichever
+// thread loads or drops a file of these groups (Definitions.cpp is patched to take it in
+// sCreateAndLoad and Purge, and DefinitionPurgeNonRequired holds it throughout), so the
+// loading thread never builds or drops such a file while another thread does. The game's own
+// threads (the main thread and its loader thread) share it, and go on side by side as they
+// always did: a lock all of them took had the main thread wait for the game's loader thread. It is only ever taken inside the group's
+// pending lock, never around it: the other way round, the two threads waited on each other.
+// The loading thread holds it for one file at a time and lets the main thread go first when it
+// waits. Reading a file that is already loaded takes no lock, as on the console.
+static bool sLooseWorkerOn()
+{
+    static const bool sbOn = [] {
+        const char * szAhead = getenv("D3_LOOSE_READ_AHEAD");
+        if (szAhead && strcmp(szAhead, "0") == 0)
+        {
+            return false;
+        }
+        const char * szOn = getenv("D3_LOOSE_WORKER");
+        return szOn && *szOn && strcmp(szOn, "0") != 0;
+    }();
+    return sbOn;
+}
+
+static bool sLooseWorkerGroup(int32 snoGroup)
+{
+    return snoGroup == TEXTURE_SNO || snoGroup == APPEARANCE_SNO || snoGroup == FONT_SNO;
+}
+
+// A readers-writer lock (this build's library has no std::shared_mutex).
+struct LooseRWLock
+{
+    pthread_rwlock_t t = PTHREAD_RWLOCK_INITIALIZER;
+    void lock() { pthread_rwlock_wrlock(&t); }
+    void unlock() { pthread_rwlock_unlock(&t); }
+    void lock_shared() { pthread_rwlock_rdlock(&t); }
+    bool try_lock_shared() { return pthread_rwlock_tryrdlock(&t) == 0; }
+    void unlock_shared() { pthread_rwlock_unlock(&t); }
+};
+static LooseRWLock sDefLoadLock;
+static thread_local int stnDefLoadHeld = 0;
+static std::atomic<int> snMainWaiting{0};
+static std::atomic<bool> sabNestedLogged[128];
+
+static bool sOnMainThread()
+{
+    ThreadGlobals * ptGlobals = ThreadGlobals::TryToGet();
+    return ptGlobals && ptGlobals->m_nThreadIndex == THREADINDEX_MAIN;
+}
+
+// Taken by any thread that loads or drops a file of the loading thread's groups (snoGroup -1:
+// whatever the group). Does nothing unless the loading thread is on.
+void D3ModDefLock(int32 snoGroup)
+{
+    if (!sLooseWorkerOn())
+    {
+        return;
+    }
+    if (snoGroup >= 0 && !sLooseWorkerGroup(snoGroup))
+    {
+        // Which other groups the loading thread's files load with them (a model's own files):
+        // those are not locked, so it is worth knowing they happen.
+        if (stbLoadingThread && snoGroup < 128 && !sabNestedLogged[snoGroup].exchange(true))
+        {
+            d3_log_later("loose: the loading thread loaded a file of group %s with one of its own\n", SNOGroupGetName(snoGroup));
+        }
+        return;
+    }
+    if (stnDefLoadHeld++ > 0)
+    {
+        return;
+    }
+    if (stbLoadingThread)
+    {
+        sDefLoadLock.lock();
+        return;
+    }
+    if (!sOnMainThread())
+    {
+        sDefLoadLock.lock_shared();
+        return;
+    }
+    if (sDefLoadLock.try_lock_shared())
+    {
+        return;
+    }
+    // The main thread waits for the file the loading thread is on: the loading thread takes no
+    // new file while it does.
+    snMainWaiting++;
+    const auto tStart = std::chrono::steady_clock::now();
+    sDefLoadLock.lock_shared();
+    snMainWaiting--;
+    const double flMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tStart).count();
+    if (flMs >= 4.0)
+    {
+        d3_log_later("loose: the main thread waited %.0f ms for the loading thread\n", flMs);
+    }
+}
+
+void D3ModDefUnlock(int32 snoGroup)
+{
+    if (!sLooseWorkerOn() || (snoGroup >= 0 && !sLooseWorkerGroup(snoGroup)))
+    {
+        return;
+    }
+    if (--stnDefLoadHeld > 0)
+    {
+        return;
+    }
+    if (stbLoadingThread)
+    {
+        sDefLoadLock.unlock();
+    }
+    else
+    {
+        sDefLoadLock.unlock_shared();
+    }
+}
+
+namespace SNOManager { BOOL D3ModHasBlockedThisFrame(); }  // X/Client/SNOManager.cpp, patched
+
+// Files read ahead, waiting for the loading thread.
+static std::deque<LoosePending> sWorkerPending;
+static std::condition_variable sWorkerWake;
+// Held by the loading thread through each file, so a cancel waits for the one it is on. The
+// group lock itself is only taken inside the game's load (sCreateAndLoad), after the group's
+// own lock of files being loaded: taking it first, around the whole load, had the loading
+// thread wait for that lock while the main thread, holding it, waited for ours.
+static std::mutex sWorkerBusy;
+
+static void * sLooseWorkerMain(void *)
+{
+    ThreadGlobals::InitializeForThread();
+    // As the console's loader thread, which loads these groups' files in place.
+    ThreadGlobals::Get().m_nThreadIndex = THREADINDEX_ASYNCLOAD;
+    stbLoadingThread = true;
+    int nFiles = 0;
+    double flBusyMs = 0, flLongestMs = 0;
+    for (;;)
+    {
+        LoosePending tNext;
+        {
+            std::unique_lock<std::mutex> tLock(sLooseMutex);
+            if (sWorkerPending.empty() && nFiles > 0)
+            {
+                if (nFiles >= 20)
+                {
+                    d3_log_later("loose: the loading thread loaded %d files in %.0f ms (longest %.0f ms)\n", nFiles, flBusyMs, flLongestMs);
+                }
+                nFiles = 0;
+                flBusyMs = flLongestMs = 0;
+            }
+            sWorkerWake.wait(tLock, [] { return !sWorkerPending.empty(); });
+            // A file already read first, in any order; otherwise the first, read here if no
+            // reading thread has begun it.
+            size_t uPick = 0;
+            for (size_t i = 0; i < sWorkerPending.size() && i < 64; i++)
+            {
+                if (d3_fs_preloaded(sWorkerPending[i].sPath.c_str()) != 0)
+                {
+                    uPick = i;
+                    break;
+                }
+            }
+            tNext = sWorkerPending[uPick];
+            sWorkerPending.erase(sWorkerPending.begin() + static_cast<ptrdiff_t>(uPick));
+        }
+        d3_fs_preload_wait(tNext.sPath.c_str());
+        while (snMainWaiting.load() > 0)
+        {
+            std::this_thread::yield();
+        }
+        const auto tStart = std::chrono::steady_clock::now();
+        {
+            std::lock_guard<std::mutex> tBusy(sWorkerBusy);
+            sLooseLoadNow(tNext.snoGroup, tNext.uGuid);
+        }
+        d3_fs_preload_drop(tNext.sPath.c_str());
+        const double flMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tStart).count();
+        nFiles++;
+        flBusyMs += flMs;
+        flLongestMs = flMs > flLongestMs ? flMs : flLongestMs;
+    }
+    return nullptr;
+}
+
+// Called with sLooseMutex held.
+static void sLooseWorkerAddLocked(const LoosePending & tFile)
+{
+    static bool sbStarted = false;
+    if (!sbStarted)
+    {
+        sbStarted = true;
+        pthread_attr_t tAttr;
+        pthread_attr_init(&tAttr);
+        pthread_attr_setstacksize(&tAttr, 8 << 20);
+        pthread_t tThread;
+        if (pthread_create(&tThread, &tAttr, sLooseWorkerMain, nullptr) == 0)
+        {
+            pthread_detach(tThread);
+            d3_log_later("loose: textures, models and fonts of the folder load on a thread of their own (D3_LOOSE_WORKER)\n");
+        }
+        pthread_attr_destroy(&tAttr);
+    }
+    sWorkerPending.push_back(tFile);
+    sWorkerWake.notify_one();
+}
+
+// The game cancels its reads before it lets the graphics go (Prefetch::CancelAllActivePrefetches,
+// patched, as it waits for its own loader thread there): the loading thread finishes the file
+// it is on, and the files still waiting are dropped (reported unloaded again, as cancelled
+// reads are).
+void D3ModLooseWorkerCancel()
+{
+    if (!sLooseWorkerOn())
+    {
+        return;
+    }
+    std::deque<LoosePending> tDropped;
+    {
+        std::lock_guard<std::mutex> tBusy(sWorkerBusy);
+        std::lock_guard<std::mutex> tLock(sLooseMutex);
+        tDropped.swap(sWorkerPending);
+        for (const LoosePending & tFile : tDropped)
+        {
+            sLooseStateLocked(tFile.snoGroup, tFile.uGuid).bReading = false;
+        }
+    }
+    for (const LoosePending & tFile : tDropped)
+    {
+        d3_fs_preload_wait(tFile.sPath.c_str());
+        d3_fs_preload_drop(tFile.sPath.c_str());
+    }
+    if (!tDropped.empty())
+    {
+        d3_log_later("loose: %zu files waiting for the loading thread were cancelled\n", tDropped.size());
+    }
+}
 
 // The prefetcher reads only from the archives (X/Client/Prefetch.cpp). It is patched to call
 // this first, and the call returns TRUE when the file is in the folder (the prefetcher then
@@ -591,7 +847,14 @@ BOOL D3ModSnoLoadLoose(int32 snoGroup, uint32 uGuid)
         {
             sPath = std::string("d3loose:/") + szFile;
             tState.bReading = true;
-            sLoosePending.push_back(LoosePending{snoGroup, uGuid, sPath});
+            if (sLooseWorkerOn() && sLooseWorkerGroup(snoGroup))
+            {
+                sLooseWorkerAddLocked(LoosePending{snoGroup, uGuid, sPath});
+            }
+            else
+            {
+                sLoosePending.push_back(LoosePending{snoGroup, uGuid, sPath});
+            }
         }
         else
         {
@@ -618,9 +881,17 @@ BOOL D3ModSnoLoadLoose(int32 snoGroup, uint32 uGuid)
 // file being read can take a while on a cold drive). Waiting, with none read: the first file
 // in order is read here if no thread has begun it; if one has, the call returns rather than
 // wait, and the game calls again after its sleep.
+// With the loading thread on, D3_LOOSE_WORKER_HELP=1 has the main thread also load that
+// thread's files when it waits anyway (or has already waited this frame). Off by default: in
+// our runs it brought back as many long frames as the loading thread had taken away.
 void D3ModLooseUpdate(BOOL nMode)
 {
     const bool bWaiting = nMode == 1 || nMode == 2;
+    static const bool sbHelpOn = [] {
+        const char * szHelp = getenv("D3_LOOSE_WORKER_HELP");
+        return szHelp && *szHelp && strcmp(szHelp, "0") != 0;
+    }();
+    const bool bHelp = sLooseWorkerOn() && sbHelpOn && (bWaiting || SNOManager::D3ModHasBlockedThisFrame());
     int nLoaded = 0;
     const auto tLimit = std::chrono::milliseconds(bWaiting ? 33 : 2);
     const auto tStart = std::chrono::steady_clock::now();
@@ -639,6 +910,22 @@ void D3ModLooseUpdate(BOOL nMode)
                     sLoosePending.erase(sLoosePending.begin() + static_cast<ptrdiff_t>(i));
                     bFound = true;
                     break;
+                }
+            }
+            // While the game waits on its files (a loading screen, or a wait that has already
+            // held up this frame), the main thread also loads the loading thread's files that
+            // are read, rather than sit idle (the two take turns: one lock).
+            if (!bFound && bHelp)
+            {
+                for (size_t i = 0; i < sWorkerPending.size() && i < 64; i++)
+                {
+                    if (d3_fs_preloaded(sWorkerPending[i].sPath.c_str()) > 0)
+                    {
+                        tNext = sWorkerPending[i];
+                        sWorkerPending.erase(sWorkerPending.begin() + static_cast<ptrdiff_t>(i));
+                        bFound = true;
+                        break;
+                    }
                 }
             }
             if (!bFound && bWaiting && !sLoosePending.empty() && d3_fs_preload_begun(sLoosePending[0].sPath.c_str()) == 0)
@@ -678,6 +965,10 @@ namespace Prefetch
 void D3ModLooseUpdate(BOOL bComplete)
 {
     ::D3ModLooseUpdate(bComplete);
+}
+void D3ModLooseWorkerCancel()
+{
+    ::D3ModLooseWorkerCancel();
 }
 }
 
