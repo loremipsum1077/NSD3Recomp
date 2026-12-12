@@ -6,7 +6,78 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.51
+## Latest release: v0.4.52
+
+Released on 2026-12-12. New since v0.4.51:
+
+- **No more speed-up after loading, and shorter load hitches**
+  ([#319](https://github.com/loremipsum1077/NSD3Recomp/pull/319),
+  [#320](https://github.com/loremipsum1077/NSD3Recomp/pull/320),
+  [#322](https://github.com/loremipsum1077/NSD3Recomp/pull/322),
+  [#325](https://github.com/loremipsum1077/NSD3Recomp/pull/325), for
+  [#304](https://github.com/loremipsum1077/NSD3Recomp/issues/304)). After a load hitch the
+  world could run fast for a few seconds while the game caught up. In games on this computer
+  the world now waits while the picture is stuck, and carries on at normal speed. Entering a
+  game freezes for less time: the game's always-loaded set now loads behind the title screen,
+  and the game's own heap no longer holds our file paths and log lines. With PS4 data, act
+  changes hitch less because the texture cache is bigger. A new **Texture cache** row on
+  Options > Video picks its size: **Auto** (default) scales with the computer's memory (3 GB
+  below 24 GB, up to 6 GB at 32 GB or more), **Fixed** stays at 3 GB. Switch data keeps the
+  Switch's size. Thanks to RondoBlaz for the report.
+- **Visions of Enmity end countdown**
+  ([#314](https://github.com/loremipsum1077/NSD3Recomp/pull/314), for
+  [#303](https://github.com/loremipsum1077/NSD3Recomp/issues/303)). "The Vision Ends In:",
+  Echoing Nightmare's "Event closes in:" and the uber realm closing timers now show. Thanks to
+  RondoBlaz for the report.
+- **Fourth Kanai's Cube slot**
+  ([#314](https://github.com/loremipsum1077/NSD3Recomp/pull/314), for
+  [#309](https://github.com/loremipsum1077/NSD3Recomp/issues/309)). A power put in the seasonal
+  theme's fourth cube slot now works. Thanks to RondoBlaz for the report.
+- **Followers get their set bonuses**
+  ([#326](https://github.com/loremipsum1077/NSD3Recomp/pull/326), for
+  [#317](https://github.com/loremipsum1077/NSD3Recomp/issues/317)). Set pieces worn by a
+  follower now count toward the follower's set bonus. "Emanates" bonuses reaching the hero are
+  still being looked at. Thanks to RondoBlaz for the report.
+- **Windowed row** ([#315](https://github.com/loremipsum1077/NSD3Recomp/pull/315), for
+  [#219](https://github.com/loremipsum1077/NSD3Recomp/issues/219)). Options > Video (and the F10
+  overlay) has **Windowed**: On plays in a resizable window, Off goes full screen, at once. F11
+  / Cmd+F stay in step. Also fixes a Vulkan crash when leaving full screen with the F10 overlay
+  open. Thanks to okami29200-pixel for the idea.
+- **Rift closing time** ([#318](https://github.com/loremipsum1077/NSD3Recomp/pull/318), for
+  [#295](https://github.com/loremipsum1077/NSD3Recomp/issues/295)). A new option on Mods:
+  Gameplay shortens the countdown after a Nephalem Rift is closed: 30 s (the game's, default),
+  10, 5 or 2 seconds. Greater Rifts already close at once. Thanks to WeaponsLeft for the idea.
+- **Any class equips any item**
+  ([#311](https://github.com/loremipsum1077/NSD3Recomp/pull/311), for
+  [#274](https://github.com/loremipsum1077/NSD3Recomp/issues/274)). A new option on Mods:
+  Gameplay (off by default): heroes can equip weapons, off-hands and armour made for other
+  classes, and followers can use any weapon or special item. Level, slot and dual-wield rules
+  are unchanged. Thanks to alsettt for the idea.
+- **amiibo with Switch data**
+  ([#306](https://github.com/loremipsum1077/NSD3Recomp/pull/306) and decomp
+  [#4](https://github.com/loremipsum1077/NSDiablo3Decomp/pull/4), for
+  [#168](https://github.com/loremipsum1077/NSD3Recomp/issues/168)). A new **amiibo** row on Mods:
+  Gameplay (off by default) makes a pretend NFC reader, so the Switch edition's Legendary Portal
+  Device works: **Loot Goblin** opens a portal to the treasure realm, **Any Figure** summons a
+  champion or rare pack. The game's own cooldowns apply. No amiibo data is read or needed. PS4
+  data has no portal device, so this is Switch only. Thanks to ad001-droid for the request.
+- **Corrupt tooltip** ([#305](https://github.com/loremipsum1077/NSD3Recomp/pull/305), for
+  [#218](https://github.com/loremipsum1077/NSD3Recomp/issues/218)). A corrupted legendary's line
+  now says the skill's chance (15%) and cooldown (1.5 s). Thanks to okami29200-pixel for the
+  idea.
+- **Mac: window tagged sRGB** ([#308](https://github.com/loremipsum1077/NSD3Recomp/pull/308),
+  part of [#164](https://github.com/loremipsum1077/NSD3Recomp/issues/164)). The Metal
+  renderer's window now says its picture is sRGB. No visible change on a recent Mac; it may help
+  on older macOS or external screens.
+- **Replay checks for developers**
+  ([#310](https://github.com/loremipsum1077/NSD3Recomp/pull/310),
+  [#312](https://github.com/loremipsum1077/NSD3Recomp/pull/312),
+  [#316](https://github.com/loremipsum1077/NSD3Recomp/pull/316)). A tool that runs decompiled
+  functions (random numbers, difficulty, loot, Ancient/Primal rolls, affixes) beside the
+  player's own Switch 2.7.7 program and compares the results. No change to the game.
+- The decomp's dev is now 08007ec (was 7fb600d): the amiibo fix above plus matching work.
+
+## v0.4.51
 
 Released on 2026-12-11. New since v0.4.50:
 
@@ -1174,7 +1245,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.51 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.52 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
