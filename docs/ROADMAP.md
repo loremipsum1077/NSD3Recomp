@@ -6,7 +6,53 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.52
+## Latest release: v0.4.53
+
+Released on 2026-12-12. New since v0.4.52:
+
+- **Setup works in folders with [ ] in their path**
+  ([#341](https://github.com/loremipsum1077/NSD3Recomp/pull/341), for
+  [#338](https://github.com/loremipsum1077/NSD3Recomp/issues/338)). Installed under a folder such
+  as "Diablo III [NSD3Recomp]", setup stopped with "has no generated game bindings": CMake read
+  the brackets as a search pattern, both in our build files and when it recognised the
+  compiler. Our build files now escape them, and setup runs the release's CMake from a copy in
+  your cache folder (about 80 MB, made once) when the path has [ ], * or ?. An install that
+  already failed rebuilds cleanly. Thanks to disgusdad for the report and Astra for finding the
+  cause.
+- **No more black slabs on the ground with PS4 data**
+  ([#335](https://github.com/loremipsum1077/NSD3Recomp/pull/335), for
+  [#333](https://github.com/loremipsum1077/NSD3Recomp/issues/333) and the dark patches reported
+  again on [#231](https://github.com/loremipsum1077/NSD3Recomp/issues/231)). A PS4 pack built
+  before v0.4.48's #231 fix kept 36 lightmaps and pictures in the old layout. Setup now
+  rewrites just those once (about a minute), without rebuilding the whole pack. Thanks to Davb37
+  and Nyctimus for the reports.
+- **No outlines around fog in the Realm of Shadow with MSAA**
+  ([#340](https://github.com/loremipsum1077/NSD3Recomp/pull/340), for
+  [#334](https://github.com/loremipsum1077/NSD3Recomp/issues/334)). On Vulkan with MSAA on, fog
+  sprites got thin moving outlines after a fresh launch until MSAA was switched off and on.
+  Each frame's MSAA pictures now start afresh. Thanks to Davb37 for the report.
+- **Petrified Scream recipe name**
+  (decomp [#35](https://github.com/loremipsum1077/NSDiablo3Decomp/pull/35), for
+  [#332](https://github.com/loremipsum1077/NSD3Recomp/issues/332)). The Kanai's Cube recipe
+  listed its ingredient as "[symbol not found]"; it now says "Petrified Scream". Thanks to
+  Davb37 for the report.
+- **Smoother entry into a game**
+  ([#331](https://github.com/loremipsum1077/NSD3Recomp/pull/331),
+  [#330](https://github.com/loremipsum1077/NSD3Recomp/pull/330), follow-ups to
+  [#304](https://github.com/loremipsum1077/NSD3Recomp/issues/304)). The loading screen keeps
+  animating while a game is set up, and Vulkan spends less time uploading textures.
+- **RecompLauncher editions**
+  ([#323](https://github.com/loremipsum1077/NSD3Recomp/pull/323)). From Recomp Launcher 0.95
+  Beta 2, Diablo III shows as one game with Switch and PS4 editions, and Easy Setup asks only for
+  the copy you pick. Installs, saves and play time carry over; older launchers show two games as
+  before. Thanks to Xarishark.
+- **Developers:** replay checks for legendary drops
+  ([#328](https://github.com/loremipsum1077/NSD3Recomp/pull/328)), and the pause menu's
+  Leaderboards patch kept working with the decomp's latest matching work
+  ([#329](https://github.com/loremipsum1077/NSD3Recomp/pull/329)).
+- The decomp's dev is now 512e74d (was 08007ec): the recipe fix above plus matching work.
+
+## v0.4.52
 
 Released on 2026-12-12. New since v0.4.51:
 
@@ -1245,7 +1291,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.52 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.53 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
