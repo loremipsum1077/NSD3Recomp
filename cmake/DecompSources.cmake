@@ -4159,6 +4159,17 @@ d3_patch_source_lines("X/Client/UserInterface/Interface/UIGame.cpp"
 d3_patch_source_lines("X/Server/Network/ServerMessageReceive.cpp"
     [=[            if ((uint32)ptMessage->nSlot > 2)]=]
     [=[            if ((uint32)ptMessage->nSlot > 3)]=])
+# Issue 317: 2.7.7 recounts a follower's set pieces when its equipment changes
+# (sACDInventoryHandleEquipmentOrSkillChanges, 0x7100496b84), so a set worn by a follower gives
+# the follower its set bonus. The 2.6.2 decomp skipped that for followers.
+d3_patch_source_lines("X/Common/ActorInventory.cpp"
+    [=[    if (HirelingGetClass(tACD) != 0)
+    {
+        sACDInventoryHandleSkillChanges(tACD);]=]
+    [=[    if (HirelingGetClass(tACD) != 0)
+    {
+        sUpdateSetItems(tACD);
+        sACDInventoryHandleSkillChanges(tACD);]=])
 # Issue 303: 2.7.7's three countdown messages (Echoing Nightmare close, uber realm close, and the
 # script-driven warning countdown that Visions of Enmity uses for "The Vision Ends In:") had no
 # client case in the 2.6.2-based dispatcher, so the client dropped them. Cases as in the 2.7.7
