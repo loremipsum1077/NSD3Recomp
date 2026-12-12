@@ -1221,13 +1221,13 @@ d3_patch_source_lines("X/Client/UserInterface/Console/UIConsolePause.cpp" [=[   
                 return bIsPrimaryHost;
             case LEADERBOARDS:
                 return TRUE;]=])
-d3_patch_source_lines("X/Client/UserInterface/Console/UIConsolePause.cpp" [=[                return bIsPrimaryHost && !bIsHardcore;
-            }
+# Anchored on the closing brace of the DIFFICULTY case, not its return line, so the patch
+# holds whichever operand order the decomp writes that line in.
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsolePause.cpp" [=[            }
             case NETWORK_SETTINGS:
                 return bIsPrimaryHost;
             case LEADERBOARDS:
-                return ::Console::GamerProfile::IsSignedInOnline(::Console::GamerProfile::GetPrimaryProfileUserIndex());]=] [=[                return bIsPrimaryHost && !bIsHardcore;
-            }
+                return ::Console::GamerProfile::IsSignedInOnline(::Console::GamerProfile::GetPrimaryProfileUserIndex());]=] [=[            }
             case NETWORK_SETTINGS:
                 return bIsPrimaryHost;
             case LEADERBOARDS:
