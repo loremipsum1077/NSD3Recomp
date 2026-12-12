@@ -10,6 +10,7 @@
 //   then the index, one record a file: u64 offset, u64 size, u16 path length, the path
 //   (UTF-8, '/' between folders, relative to the archive's folder).
 #include "host/pack.h"
+#include "compat/d3_host_string.h"
 
 #include <fcntl.h>
 #include <stdint.h>
@@ -38,20 +39,20 @@ struct Entry {
 };
 
 struct Pack {
-    std::string root;   // normalised folder, see Key
+    d3::HostString root;   // normalised folder, see Key
     int fd;
-    std::unordered_map<std::string, Entry> files;  // by Key of the relative path
+    d3::HostStringHashMap<Entry> files;  // by Key of the relative path
 };
 
 std::mutex g_mutex;
 std::vector<Pack *> g_packs;
-std::vector<std::string> g_tried;  // folders already looked at, with or without an archive
+std::vector<d3::HostString> g_tried;  // folders already looked at, with or without an archive
 
 // Paths compare with either slash, repeated slashes as one, and in any case: Windows and
 // macOS file names ignore case, and the game does not always spell a name as the disk does.
-std::string Key(const char * path)
+d3::HostString Key(const char * path)
 {
-    std::string out;
+    d3::HostString out;
     for (const char * p = path; *p; p++)
     {
         char c = *p == '\\' ? '/' : *p;
@@ -93,9 +94,9 @@ bool ReadAt(int fd, void * buffer, size_t size, long long at)
     return true;
 }
 
-Pack * Load(const std::string & folder)
+Pack * Load(const d3::HostString & folder)
 {
-    const std::string path = folder + "/" + kName;
+    const d3::HostString path = folder + "/" + kName;
     int fd = open(path.c_str(), O_RDONLY | O_BINARY);
     if (fd < 0)
     {
@@ -137,7 +138,7 @@ Pack * Load(const std::string & folder)
         {
             break;
         }
-        pack->files[Key(std::string(reinterpret_cast<const char *>(&index[at]), length).c_str())] = e;
+        pack->files[Key(d3::HostString(reinterpret_cast<const char *>(&index[at]), length).c_str())] = e;
         at += length;
     }
     if (pack->files.size() != count)
@@ -165,7 +166,7 @@ extern "C" long long d3_pack_add_folder(const char * folder)
     {
         return 0;
     }
-    std::string key = Key(folder);
+    d3::HostString key = Key(folder);
     std::lock_guard<std::mutex> lock(g_mutex);
     for (const Pack * p : g_packs)
     {
@@ -174,7 +175,7 @@ extern "C" long long d3_pack_add_folder(const char * folder)
             return static_cast<long long>(p->files.size());
         }
     }
-    for (const std::string & tried : g_tried)
+    for (const d3::HostString & tried : g_tried)
     {
         if (tried == key)
         {
@@ -182,7 +183,7 @@ extern "C" long long d3_pack_add_folder(const char * folder)
         }
     }
     g_tried.push_back(key);
-    std::string trimmed = folder;
+    d3::HostString trimmed = folder;
     while (trimmed.size() > 1 && (trimmed.back() == '/' || trimmed.back() == '\\'))
     {
         trimmed.pop_back();
@@ -207,7 +208,7 @@ extern "C" int d3_pack_find(const char * path, int * fd, long long * offset, lon
     {
         return 0;
     }
-    const std::string key = Key(path);
+    const d3::HostString key = Key(path);
     for (const Pack * p : g_packs)
     {
         if (key.size() > p->root.size() + 1 && key.compare(0, p->root.size(), p->root) == 0 && key[p->root.size()] == '/')

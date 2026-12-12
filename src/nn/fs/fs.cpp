@@ -6,6 +6,7 @@
 // Mount names the game invents map to whatever folder they were mounted on.
 // A mounted folder holding data.d3pack is read from that archive first (src/host/pack.h).
 #include "compat/d3_host_malloc.h"
+#include "compat/d3_host_string.h"
 #include "host/pack.h"
 #include "host/startup.h"
 #include "host/zar.h"
@@ -33,6 +34,13 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+// Paths are kept on the host's heap, not the game's (compat/d3_host_string.h, issue 304): they
+// are made for each of the thousands of files a new area asks about, while the game's own
+// threads hold its heap's lock to load.
+using HString = d3::HostString;
+template <class V>
+using HMap = d3::HostStringMap<V>;
 
 #ifdef D3_IOS
 extern "C" void d3_ios_env(void);   // src/host/ios.mm: the app's folders, set once
@@ -72,19 +80,19 @@ nn::Result FromErrno()
 std::mutex g_mutex;
 
 // Created on first use: the game may call in before this file's own start-up runs.
-std::map<std::string, std::string> & Mounts()
+HMap<HString> & Mounts()
 {
-    static std::map<std::string, std::string> * mounts = new std::map<std::string, std::string>;
+    static HMap<HString> * mounts = new HMap<HString>;
     return *mounts;
 }
 
-std::string GameRoot()
+HString GameRoot()
 {
     const char * env = getenv("D3_GAME_DIR");
     return env ? env : D3_DEFAULT_GAME_DIR;
 }
 
-std::string SaveRoot()
+HString SaveRoot()
 {
 #ifdef D3_IOS
     d3_ios_env();   // src/host/ios.mm
@@ -93,7 +101,7 @@ std::string SaveRoot()
     return env ? env : D3_DEFAULT_SAVE_DIR;
 }
 
-void MakeDirs(const std::string & path)
+void MakeDirs(const HString & path)
 {
     for (size_t i = 1; i <= path.size(); i++)
     {
@@ -109,7 +117,7 @@ void MakeDirs(const std::string & path)
 // leaves the PS4 copy's archives where they are and lists them in <game>/ps4game-files.txt:
 // "romfs/CPKs/Act1.cpk<tab>D:/PS4/CUSA00242/CPKs/Act1.cpk", one a line. Opening a listed path
 // opens the archive, and a listing of its folder shows it. Keys and lookups use '/'.
-std::string Slashes(std::string s)
+HString Slashes(HString s)
 {
     for (char & c : s)
     {
@@ -121,11 +129,11 @@ std::string Slashes(std::string s)
     return s;
 }
 
-const std::map<std::string, std::string> & Listed()
+const HMap<HString> & Listed()
 {
-    static const std::map<std::string, std::string> * listed = [] {
-        auto * m = new std::map<std::string, std::string>;
-        std::string root = Slashes(GameRoot());
+    static const HMap<HString> * listed = [] {
+        auto * m = new HMap<HString>;
+        HString root = Slashes(GameRoot());
         if (FILE * f = fopen((root + "/ps4game-files.txt").c_str(), "r"))
         {
             char line[2048];
@@ -137,7 +145,7 @@ const std::map<std::string, std::string> & Listed()
                     continue;
                 }
                 *tab = 0;
-                std::string src = tab + 1;
+                HString src = tab + 1;
                 while (!src.empty() && (src.back() == '\n' || src.back() == '\r'))
                 {
                     src.pop_back();
@@ -153,7 +161,7 @@ const std::map<std::string, std::string> & Listed()
 }
 
 #if defined(_WIN32) || defined(__APPLE__)
-std::string Lower(std::string s)
+HString Lower(HString s)
 {
     for (char & c : s)
     {
@@ -168,10 +176,10 @@ std::string Lower(std::string s)
 // The listed archive for a path, its letters' case aside. Windows and macOS find files in any
 // case, so a copy whose archives were named in another case (common.cpk) played when the game
 // folder linked them; the list is looked up the same way (issue 290).
-const std::string * ListedAnyCase(const std::string & path)
+const HString * ListedAnyCase(const HString & path)
 {
-    static const std::map<std::string, std::string> * lower = [] {
-        auto * m = new std::map<std::string, std::string>;
+    static const HMap<HString> * lower = [] {
+        auto * m = new HMap<HString>;
         for (const auto & kv : Listed())
         {
             m->emplace(Lower(kv.first), kv.second);
@@ -184,7 +192,7 @@ const std::string * ListedAnyCase(const std::string & path)
 #endif
 
 // "data:/a/b" -> "<folder of data>/a/b". False if the mount name is unknown.
-bool Resolve(const char * path, std::string * out)
+bool Resolve(const char * path, HString * out)
 {
     static const bool trace = getenv("D3_FS_TRACE") != nullptr;
     const char * colon = strchr(path, ':');
@@ -195,7 +203,7 @@ bool Resolve(const char * path, std::string * out)
         return false;
     }
     std::lock_guard<std::mutex> lock(g_mutex);
-    auto it = Mounts().find(std::string(path, colon - path));
+    auto it = Mounts().find(HString(path, colon - path));
     if (it == Mounts().end())
     {
         if (trace)
@@ -216,7 +224,7 @@ bool Resolve(const char * path, std::string * out)
             *out = found->second;
         }
 #if defined(_WIN32) || defined(__APPLE__)
-        else if (const std::string * src = ListedAnyCase(Slashes(*out)))
+        else if (const HString * src = ListedAnyCase(Slashes(*out)))
         {
             *out = *src;
         }
@@ -225,21 +233,21 @@ bool Resolve(const char * path, std::string * out)
     return true;
 }
 
-void Mount(const char * name, const std::string & folder)
+void Mount(const char * name, const HString & folder)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
     Mounts()[name] = folder;
 }
 
 struct Directory {
-    std::vector<std::pair<std::string, int64_t>> entries;   // name, size (-1 for a folder)
+    std::vector<std::pair<HString, int64_t>> entries;   // name, size (-1 for a folder)
     size_t next = 0;
 };
 
 }  // namespace
 
 // The save folder, for host code outside nn::fs (the Cheats mod keeps its files there).
-// Kept in a plain buffer, not a std::string: the mods' settings ask for it while the game's
+// Kept in a plain buffer, not a HString: the mods' settings ask for it while the game's
 // allocator may still be setting itself up (src/host/mod_settings.cpp).
 extern "C" const char * d3_save_dir(void)
 {
@@ -259,7 +267,7 @@ extern "C" const char * d3_save_dir(void)
 // ps4game-files.txt. Asked before the game mounts anything (src/nn/oe/oe.cpp, its language).
 extern "C" bool d3_game_has_file(const char * relative)
 {
-    std::string full = GameRoot() + "/" + relative;
+    HString full = GameRoot() + "/" + relative;
     if (Listed().count(Slashes(full)))
     {
         return true;
@@ -274,8 +282,8 @@ extern "C" bool d3_game_has_file(const char * relative)
 void d3_report_archive_error(const char * path)
 {
     // The game names it with backslashes (data:\CPKs\Common.cpk); the list's keys use '/'.
-    const std::string named = Slashes(path ? path : "");
-    std::string resolved;
+    const HString named = Slashes(path ? path : "");
+    HString resolved;
     if (!path || !Resolve(named.c_str(), &resolved))
     {
         fprintf(stderr, "fs: could not open the game's archive %s (no such folder mounted)\n", path ? path : "?");
@@ -290,7 +298,7 @@ void d3_report_archive_error(const char * path)
         size_t missing = 0;
         for (const auto & kv : Listed())
         {
-            missing += stat(kv.second.c_str(), &st) != 0 && kv.second.find(".zar") == std::string::npos;
+            missing += stat(kv.second.c_str(), &st) != 0 && kv.second.find(".zar") == HString::npos;
         }
         fprintf(stderr, "fs: %zu of the %zu archives ps4game-files.txt lists are not where it says: your copy was "
                         "moved or deleted after setup. Put it back, or run the setup again from where it is now.\n",
@@ -303,7 +311,7 @@ void d3_report_archive_error(const char * path)
 // game's text language (cmake/DecompSources.cmake, SNOFilesInitialize).
 bool D3LocaleInstalled(const char * code)
 {
-    return code && d3_game_has_file((std::string("romfs/CPKs/") + code + "_Common.cpk").c_str());
+    return code && d3_game_has_file((HString("romfs/CPKs/") + code + "_Common.cpk").c_str());
 }
 
 // Mods mount extra host folders under names of their own (src/mods/loose_files.cpp: "d3loose").
@@ -330,7 +338,7 @@ extern "C" int d3_fs_list_files(const char * folder, void (*found)(const char * 
         std::error_code typeError;
         if (it->is_regular_file(typeError))
         {
-            std::string relative = it->path().lexically_relative(root).generic_u8string();
+            HString relative = it->path().lexically_relative(root).generic_u8string().c_str();
             found(relative.c_str(), context);
             count++;
         }
@@ -384,7 +392,7 @@ Result MountRom(const char * name, void *, unsigned long)
 }
 
 // One save folder per user id.
-static std::string SaveFolder(const account::Uid & user)
+static HString SaveFolder(const account::Uid & user)
 {
     char id[40];
     snprintf(id, sizeof id, "%016llx%016llx", static_cast<unsigned long long>(user.data[1]),
@@ -521,8 +529,8 @@ static long long PreloadMaxBytes()
 static std::mutex g_preloadLock;
 static std::condition_variable g_preloadWake;      // reading threads: more to read, or room
 static std::condition_variable g_preloadDone;      // waiters: a file was read
-static std::map<std::string, Preload> g_preloads;    // by host path
-static std::deque<std::string> g_preloadQueue;
+static HMap<Preload> g_preloads;    // by host path
+static d3::HostDeque<HString> g_preloadQueue;
 static long long g_preloadHeld = 0;
 
 static bool PreloadMayRead()
@@ -534,7 +542,7 @@ static bool PreloadMayRead()
     return g_preloadHeld < PreloadMaxBytes();
 }
 
-static void PreloadForget(std::map<std::string, Preload>::iterator it)
+static void PreloadForget(HMap<Preload>::iterator it)
 {
     g_preloadHeld -= it->second.counted;
     PreloadBytesLetGo(it->second.bytes);
@@ -546,7 +554,7 @@ static void PreloadThread()
 {
     for (;;)
     {
-        std::string host;
+        HString host;
         {
             std::unique_lock<std::mutex> lock(g_preloadLock);
             g_preloadWake.wait(lock, PreloadMayRead);
@@ -646,10 +654,10 @@ extern "C" int d3_fs_preload_begun(const char * path);
 // are read once on a thread of their own, and opened from memory from then on. One opened
 // before that thread reaches it is read from the drive, as before.
 static std::mutex g_keptLock;
-static std::unordered_map<std::string, PreloadBytes *> g_kept;  // by KeptKey(host path)
+static d3::HostStringHashMap<PreloadBytes *> g_kept;  // by KeptKey(host path)
 static std::atomic<bool> g_keptAny{false};
 
-static std::string KeptKey(std::string host)
+static HString KeptKey(HString host)
 {
     for (char & c : host)
     {
@@ -667,7 +675,7 @@ static std::string KeptKey(std::string host)
     return host;
 }
 
-static PreloadBytes * KeptFind(const std::string & host)
+static PreloadBytes * KeptFind(const HString & host)
 {
     if (!g_keptAny.load(std::memory_order_acquire))
     {
@@ -708,7 +716,7 @@ static long long ReadAt(const HostFile * f, void * buffer, unsigned long size, l
 
 Result OpenFile(FileHandle * out, const char * path, int mode)
 {
-    std::string host;
+    HString host;
     if (!Resolve(path, &host))
     {
         return NotMounted();
@@ -876,7 +884,7 @@ Result WriteFile(FileHandle file, long offset, const void * buffer, unsigned lon
 
 Result CreateFile(const char * path, long size)
 {
-    std::string host;
+    HString host;
     if (!Resolve(path, &host))
     {
         return NotMounted();
@@ -896,7 +904,7 @@ Result CreateFile(const char * path, long size)
 
 Result DeleteFile(const char * path)
 {
-    std::string host;
+    HString host;
     if (!Resolve(path, &host))
     {
         return NotMounted();
@@ -906,7 +914,7 @@ Result DeleteFile(const char * path)
 
 Result RenameFile(const char * from, const char * to)
 {
-    std::string hostFrom, hostTo;
+    HString hostFrom, hostTo;
     if (!Resolve(from, &hostFrom) || !Resolve(to, &hostTo))
     {
         return NotMounted();
@@ -923,7 +931,7 @@ Result RenameFile(const char * from, const char * to)
 
 Result CreateDirectory(const char * path)
 {
-    std::string host;
+    HString host;
     if (!Resolve(path, &host))
     {
         return NotMounted();
@@ -933,7 +941,7 @@ Result CreateDirectory(const char * path)
 
 Result DeleteDirectory(const char * path)
 {
-    std::string host;
+    HString host;
     if (!Resolve(path, &host))
     {
         return NotMounted();
@@ -941,7 +949,7 @@ Result DeleteDirectory(const char * path)
     return rmdir(host.c_str()) == 0 ? ResultSuccess() : FromErrno();
 }
 
-static bool RemoveTree(const std::string & folder)
+static bool RemoveTree(const HString & folder)
 {
     DIR * dir = opendir(folder.c_str());
     if (!dir)
@@ -954,7 +962,7 @@ static bool RemoveTree(const std::string & folder)
         {
             continue;
         }
-        std::string child = folder + "/" + e->d_name;
+        HString child = folder + "/" + e->d_name;
         struct stat st;
         if (lstat(child.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
         {
@@ -971,7 +979,7 @@ static bool RemoveTree(const std::string & folder)
 
 Result DeleteDirectoryRecursively(const char * path)
 {
-    std::string host;
+    HString host;
     if (!Resolve(path, &host))
     {
         return NotMounted();
@@ -981,7 +989,7 @@ Result DeleteDirectoryRecursively(const char * path)
 
 Result OpenDirectory(DirectoryHandle * out, const char * path, int mode)
 {
-    std::string host;
+    HString host;
     if (!Resolve(path, &host))
     {
         return NotMounted();
@@ -1017,7 +1025,7 @@ Result OpenDirectory(DirectoryHandle * out, const char * path, int mode)
     // The archives ps4game-files.txt lists in this folder (see Listed()).
     if ((mode & 2) && !Listed().empty())
     {
-        std::string prefix = Slashes(host);
+        HString prefix = Slashes(host);
         while (!prefix.empty() && prefix.back() == '/')
         {
             prefix.pop_back();
@@ -1028,14 +1036,14 @@ Result OpenDirectory(DirectoryHandle * out, const char * path, int mode)
             struct stat st;
             long long zarSize = 0;
             bool zar = d3_zar_path(kv.second.c_str());
-            if (kv.first.compare(0, prefix.size(), prefix) == 0 && kv.first.find('/', prefix.size()) == std::string::npos
+            if (kv.first.compare(0, prefix.size(), prefix) == 0 && kv.first.find('/', prefix.size()) == HString::npos
                 && (zar ? d3_zar_size(kv.second.c_str(), &zarSize) == 0 : stat(kv.second.c_str(), &st) == 0))
             {
                 if (zar)
                 {
                     st.st_size = static_cast<decltype(st.st_size)>(zarSize);
                 }
-                std::string name = kv.first.substr(prefix.size());
+                HString name = kv.first.substr(prefix.size());
                 bool have = false;
                 for (const auto & e : d->entries)
                 {
@@ -1084,7 +1092,7 @@ Result ReadDirectory(long * outCount, DirectoryEntry * entries, DirectoryHandle 
 
 extern "C" void d3_fs_preload(const char * path)
 {
-    std::string host;
+    HString host;
     if (!path || !Resolve(path, &host))
     {
         return;
@@ -1106,7 +1114,7 @@ extern "C" void d3_fs_preload(const char * path)
 
 extern "C" int d3_fs_preloaded(const char * path)
 {
-    std::string host;
+    HString host;
     if (!path || !Resolve(path, &host))
     {
         return -1;
@@ -1118,7 +1126,7 @@ extern "C" int d3_fs_preloaded(const char * path)
 
 extern "C" void d3_fs_preload_drop(const char * path)
 {
-    std::string host;
+    HString host;
     if (!path || !Resolve(path, &host))
     {
         return;
@@ -1133,7 +1141,7 @@ extern "C" void d3_fs_preload_drop(const char * path)
 
 extern "C" void d3_fs_preload_wait(const char * path)
 {
-    std::string host;
+    HString host;
     if (!path || !Resolve(path, &host))
     {
         return;
@@ -1160,7 +1168,7 @@ extern "C" void d3_fs_preload_wait(const char * path)
 
 extern "C" int d3_fs_preload_begun(const char * path)
 {
-    std::string host;
+    HString host;
     if (!path || !Resolve(path, &host))
     {
         return 0;
@@ -1172,21 +1180,21 @@ extern "C" int d3_fs_preload_begun(const char * path)
 
 extern "C" void d3_fs_keep_small_files(const char * folder, const char * suffix, long long maxFile, long long maxAll)
 {
-    std::string root;
+    HString root;
     if (!folder || !Resolve(folder, &root))
     {
         return;
     }
-    std::thread([root, name = std::string(folder), ending = std::string(suffix ? suffix : ""), maxFile, maxAll] {
+    std::thread([root, name = HString(folder), ending = HString(suffix ? suffix : ""), maxFile, maxAll] {
         const auto began = std::chrono::steady_clock::now();
         // (Only the folder's own files: below it may be many large ones, such as the sounds.)
-        std::vector<std::string> names;
+        std::vector<HString> names;
         std::error_code error;
         for (std::filesystem::directory_iterator it(std::filesystem::u8path(root), error), end; !error && it != end;
              it.increment(error))
         {
             std::error_code typeError;
-            std::string file = it->path().filename().generic_u8string();
+            HString file = it->path().filename().generic_u8string().c_str();
             if (it->is_regular_file(typeError) && file.size() >= ending.size() &&
                 KeptKey(file.substr(file.size() - ending.size())) == KeptKey(ending))
             {
@@ -1195,9 +1203,9 @@ extern "C" void d3_fs_keep_small_files(const char * folder, const char * suffix,
         }
         long long all = 0;
         int kept = 0;
-        for (const std::string & relative : names)
+        for (const HString & relative : names)
         {
-            const std::string host = root + "/" + relative;
+            const HString host = root + "/" + relative;
             int fd = open(host.c_str(), O_RDONLY | O_BINARY);
             if (fd < 0)
             {
