@@ -1108,6 +1108,21 @@ bool MakeMsaa(Image * im, VkSampleCountFlagBits samples)
     return true;
 }
 
+// A frame's multisampled pictures last only for that frame (issue 334). The game keeps some
+// targets from one frame to the next and draws on them before it clears them: the Realm of
+// Shadow's copy of the scene, which its fog distorts, is one. Carried on at 4x from the frame
+// before (as it was from launch, until the MSAA setting changed), that copy and the passes
+// after it drew thin outlines round the fog's sprites. So each frame starts with every
+// multisampled picture stale: the scene targets, which the game clears first, still draw with
+// MSAA, and a target drawn on before its clear draws with one sample.
+void MsaaNewFrame()
+{
+    for (Image * im : g_msaaHolders)
+    {
+        im->msaaFresh = false;
+    }
+}
+
 // The msaa setting, read at the start of each frame; the multisampled images go when it changes.
 void MsaaSetting()
 {
@@ -5499,6 +5514,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             }
         }
         MsaaSetting();
+        MsaaNewFrame();
         if (source)
         {
             g_sceneWidth = source->width;
