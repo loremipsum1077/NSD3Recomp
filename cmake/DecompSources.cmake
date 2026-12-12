@@ -781,6 +781,36 @@ if(NOT (D3_NO_SWITCH AND D3_MOD_LOOSE_FILES) AND NOT _ps4_parts_lower MATCHES "(
         --replace "dwResolutionFlags = 1 << FCR_1080P_BIT;" "dwResolutionFlags = 1 << (*d3_mod_start_str(\"render_size\") ? FCR_900P_BIT : FCR_1080P_BIT);")
 endif()
 
+# Issue 304: entering a game, InitializeForGame asks for the game's always-loaded set (the
+# Misc\*.game.dat lists; with the PS4's data 1,553 shaders among them) and waits for all of
+# it, so the main thread loaded it then: about 400 ms of the hitch as the loading screen comes
+# up. The app now also asks for that set once it has started (the first AppIdle), at low
+# priority and without waiting, so it loads in the background behind the title screen and the
+# menus and stays loaded; entering a game finds it there. Not in InitializeForApp: the app
+# waits there for its own files, and the Loose Files mod (src/mods/loose_files.cpp) loads
+# every file it has pending meanwhile, the set's models among them, before the graphics are
+# set up (a crash at start with the PS4's data).
+d3_patch_source_lines("X/Client/SNOPreload.cpp"
+    [=[void Impl::InitializeForApp()]=]
+    [=[static void sGenerateAlwaysLoadedForGame(SNONameArray & tContainer);
+static BOOL s_bD3AppPreloaded = FALSE;
+void D3ModPreloadGameSet()
+{
+    if (s_bD3AppPreloaded) { SNONameArray tGameSet; sGenerateAlwaysLoadedForGame(tGameSet); SNOManager::AddRequireSNOs(SNOManager::SC_APP, tGameSet, SNOFilesAsyncPriority_Low); }
+}
+void Impl::InitializeForApp()]=])
+d3_patch_source_lines("X/Client/SNOPreload.cpp"
+    [=[        SNOManager::AddRequireSNOs(SNOManager::SC_APP, tMediumContainer, SNOFilesAsyncPriority_Medium);]=]
+    [=[        SNOManager::AddRequireSNOs(SNOManager::SC_APP, tMediumContainer, SNOFilesAsyncPriority_Medium);
+        s_bD3AppPreloaded = TRUE;]=])
+d3_patch_source_lines("X/Common/Game.cpp"
+    [=[uint32 GameClockGetTime()]=]
+    [=[namespace SNOPreload { void D3ModPreloadGameSet(); }
+uint32 GameClockGetTime()]=])
+d3_patch_source_lines("X/Common/Game.cpp"
+    [=[    GameCheckForQueuedGameStart(); d3_game_pause_frame(]=]
+    [=[    { static BOOL s_bD3GameSet = FALSE; if (!s_bD3GameSet) { s_bD3GameSet = TRUE; SNOPreload::D3ModPreloadGameSet(); } }
+    GameCheckForQueuedGameStart(); d3_game_pause_frame(]=])
 # Which files each file needs, as the game's updates list it, is looked up in a table of 256
 # lists. The updates list tens of thousands of files (2.6.0's alone 78,354 in the PS4's data),
 # and working out what a world needs held the prefetcher's lock, and the frames with it, for
