@@ -29,7 +29,7 @@ the public 2.7.7 fingerprint in the Decomp README; the ABI offsets are not
 portable to other versions. On Apple silicon Unicorn needs the OS cache-size
 query to work. If a sandbox blocks it, use a regular local terminal.
 
-`--case` accepts `rng`, `difficulty`, `loot`, `sno`, `ancient` or `all` (default). The
+`--case` accepts `rng`, `difficulty`, `loot`, `sno`, `ancient`, `affix` or `all` (default). The
 unsigned 32-bit seed accepts decimal or hex and resets **before each case**.
 `inputs.txt` includes the seed and fixture registrations. `decomp.txt` and
 `switch.txt` each contain one line per call: request, arrow, observed result,
@@ -45,6 +45,7 @@ failure or unsupported ELF is never counted as a pass.
 | --- | ---: | --- |
 | rng | 64 | RandSetSeed_Internal and sequential RandGetDWord calls on the same RNG. |
 | difficulty | 4,200 | PlayerCanPlayHandicap for all 20 tiers, five hero levels, 21 rift values and both privacy modes. Includes private level 70 eligibility through Torment XVI and public rift boundaries (#167). Not menu navigation or the separate in-game one-step rule. |
+| affix | 331 | LootChooseAffixFromList: 11 boundary and upgrade scenarios, then 64 rounds of five weighted lists. Checks selected ID, original type, ordered definition visits and RNG state. |
 | loot | 515 | LootGetCatchupLootTreasureClass: low level, exhausted index, active cooldown, then 32 passes through 16 slots at the eligibility boundary. Checks guaranteed and random rolls, including whether a draw was consumed. Not the complete loot generator. |
 | sno | 12 | SNOFileLookupGUID on synthetic Actor and Particle maps. Distinguishes G_GoldPickup from G_Gold_Pickup (#144), wrong groups, case changes and misses. A separate source-only test checks the actual desktop registration generator with both names present. |
 | ancient | 213 | LootRollForAncientLegendary: 21 eligibility and reward scenarios, then 64 rounds of three seeded Ancient/Primal roll scenarios. Checks item rank, account binding, reward flag and RNG state. |
@@ -94,6 +95,23 @@ It requires neither Unicorn nor player data, uploads nothing and **does not**
 establish console parity. Run the local comparison against the Decomp revision
 under review. Record the two source revisions, seed, case, counts and exit code
 when reporting a regression; don't post the generated files.
+
+### Reading an affix trace
+
+Run with `--case affix`. The request gives the label, caller-supplied total
+weight, incoming type, quality, Ancient rank, player class, hireling class,
+candidate count and definition count. Each definition is a six-number row:
+base weight, multipliers for player classes 0 and 6 and hireling 1, type and
+upgrade ID. IDs start at 1; only the first candidate-count rows are selectable.
+The rest can be upgrade targets. After the arrow: **returned ID, outgoing
+type, each definition ID locked in order, then RNG seed and carry**.
+
+The two sides run the picker, class/hireling weighting and upgrade logic.
+Only the list storage, balance lookups and pointer to the seeded RNG are
+fixtures. Nonpositive totals consume no draw. The deliberately inconsistent
+`exhausted` total tests fall-through without a type write. In `primal` the
+upgrade chain changes the ID but not the original type. This is not list
+construction, actual drop odds, affix value generation or a full item drop.
 
 ## Add a case
 

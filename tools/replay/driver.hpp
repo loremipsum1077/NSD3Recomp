@@ -22,6 +22,8 @@ int main() {
             continue;
         } else if (op == "rng") {
             std::cout << RandGetDWord(draws);
+        } else if (op == "affix") {
+            if (!AffixReplay::run()) return 2;
         } else if (op == "difficulty") {
             if (!(std::cin >> a >> b >> c >> d) || c < 0 || c >= HC_NUM_HANDICAP_LEVELS) return 2;
             std::cout << PlayerCanPlayHandicap(a, b, c, d);
