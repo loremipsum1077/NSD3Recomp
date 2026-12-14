@@ -55,3 +55,26 @@ void Impl::InitializeForApp()
 
     D3WhyScope tD3Why(D3_WHY_AREA); Blizzard::Time::Microsecond dwStartedUS = Blizzard::Time::Microseconds();
 @@ end
+
+# Issue 304: while the main thread waits here on a preload task (a scene's, an actor's or a
+# weather's files, entering an area), the task can only finish once the main thread has loaded
+# the files it asked for, and only the main thread loads them. The game checks the task every
+# 1 ms and calls Prefetch::Update in between, and the Loose Files mod loaded for at most its
+# in-play 2 ms a call: so the main thread loaded for about 2 ms, slept 1 to 2 ms and so on, and
+# was asleep 41 to 47% of the town and rift arrival hitches on the test PC while files it had
+# already read waited for it. Now, blocked here, it loads for up to 8 ms a call and does not
+# sleep while a file read ahead is waiting (src/mods/loose_files.cpp). The loading screen
+# still moves on every 16 ms. On the original's lines.
+@@ patch mod
+@@ when D3_MOD_LOOSE_FILES
+@@ find
+        while (!ptEvent->Wait(1) && !fCancelWait)
+        {
+            SNOManager::SetHasBlockedThisFrame();
+            Prefetch::Update(FALSE);
+@@ replace
+        uint32 D3ModLooseBlockedWaitMs(); void D3ModLooseBlocked(BOOL); while (!ptEvent->Wait(D3ModLooseBlockedWaitMs()) && !fCancelWait)
+        {
+            SNOManager::SetHasBlockedThisFrame();
+            D3ModLooseBlocked(TRUE); Prefetch::Update(FALSE); D3ModLooseBlocked(FALSE);
+@@ end

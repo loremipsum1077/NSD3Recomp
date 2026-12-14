@@ -627,11 +627,16 @@ BOOL D3ModSnoLoadLoose(int32 snoGroup, uint32 uGuid)
 // file being read can take a while on a cold drive). Waiting, with none read: the first file
 // in order is read here if no thread has begun it; if one has, the call returns rather than
 // wait, and the game calls again after its sleep.
+// Issue 304: set while the main thread is blocked in SNOPreload's sWaitOnEvent (patched) on a
+// preload task that can only finish once the files it asked for are loaded here: the in-play
+// limit is then 8 ms a call instead of 2.
+static bool sLooseBlocked = false;     // main thread only
+
 void D3ModLooseUpdate(BOOL nMode)
 {
     const bool bWaiting = nMode == 1 || nMode == 2;
     int nLoaded = 0;
-    const auto tLimit = std::chrono::milliseconds(bWaiting ? 33 : 2);
+    const auto tLimit = std::chrono::milliseconds(bWaiting ? 33 : sLooseBlocked ? 8 : 2);
     const auto tStart = std::chrono::steady_clock::now();
     for (;;)
     {
@@ -679,6 +684,42 @@ void D3ModLooseUpdate(BOOL nMode)
             return;
         }
     }
+}
+
+// SNOPreload's sWaitOnEvent (patched, issue 304): around its Prefetch::Update while the main
+// thread is blocked on a preload task, and how long it then waits on the task before calling
+// again: not at all while a file read ahead is waiting to be loaded here, else 1 ms as before.
+// D3_LOOSE_BLOCKED_WAIT=0 when starting the game keeps the old 2 ms and 1 ms (for A/B tests).
+static bool sLooseBlockedOff()
+{
+    static const char * szOff = getenv("D3_LOOSE_BLOCKED_WAIT");
+    static const bool bOff = szOff && strcmp(szOff, "0") == 0;
+    return bOff;
+}
+
+namespace SNOPreload
+{
+void D3ModLooseBlocked(BOOL bBlocked)
+{
+    sLooseBlocked = bBlocked != FALSE && !sLooseBlockedOff();
+}
+
+uint32 D3ModLooseBlockedWaitMs()
+{
+    if (sLooseBlockedOff())
+    {
+        return 1;
+    }
+    std::lock_guard<std::mutex> tLock(sLooseMutex);
+    for (size_t i = 0; i < sLoosePending.size() && i < 64; i++)
+    {
+        if (d3_fs_preloaded(sLoosePending[i].sPath.c_str()) != 0)
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
 }
 
 // The patch's declaration inside Prefetch::Update names this namespace's.
