@@ -491,6 +491,7 @@ struct HostFile {
     long long base, size;
     void * zar;         // a file in a .zar (fd unused); size is its size
     struct PreloadBytes * memory;     // read ahead (d3_fs_preload): its bytes (held); size is theirs
+    unsigned blocks;    // a large read-only file whose small reads go through the block cache (its id), or 0
 };
 
 // ---- reading ahead ----
@@ -797,8 +798,146 @@ static HostFile * File(FileHandle file)
     return static_cast<HostFile *>(file.handle);
 }
 
+// ---- block cache (issue 422) ----
+// The game reads its archives' sounds (and other small files) on a thread of its own, one
+// small read after another in the order they lie in the archive: about 3000 reads of some 400
+// bytes on every arrival in an area. Each is a call to the drive's driver, about 0.1 ms from
+// a fast drive with nothing cached and 1 ms or more from a slow one, and the scene the
+// arrival waits on was stuck behind them (192 ms of a 417-511 ms town arrival on the test PC,
+// 1.45 s of 3.3 s on a slow drive). Small reads (under kBlockSmall) from a large read-only file
+// (an archive on the game's own mount or a mod's, too big to be read whole when opened) are now
+// served from aligned kBlockBytes blocks, read once and kept, the most recently used
+// BlockMaxBytes() (64 MB; D3_BLOCK_CACHE_MB, 0 for off) of them. The game's reads in archive
+// order then hit blocks already read: a few dozen reads instead of thousands.
+static const long long kBlockBytes = 256 << 10;
+static const unsigned long kBlockSmall = 64 << 10;
+
+static long long BlockMaxBytes()
+{
+    static const long long max = [] {
+        const char * env = getenv("D3_BLOCK_CACHE_MB");
+        return env && *env ? atoll(env) << 20 : 64LL << 20;
+    }();
+    return max;
+}
+
+struct CachedBlock {
+    PreloadBytes * bytes;   // held; size is how much of the block the file has
+    unsigned long long used;
+};
+static std::mutex g_blockLock;
+static std::unordered_map<unsigned long long, CachedBlock, std::hash<unsigned long long>,
+                          std::equal_to<unsigned long long>,
+                          d3::HostAllocator<std::pair<const unsigned long long, CachedBlock> > > g_blocks;
+static d3::HostStringHashMap<unsigned> g_blockIds;    // by host path
+static unsigned long long g_blockClock = 0;
+
+// The id a large read-only file's blocks are kept under (one per host path), or 0 for none.
+static unsigned BlockId(const HString & host)
+{
+    if (BlockMaxBytes() <= 0)
+    {
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(g_blockLock);
+    auto it = g_blockIds.find(host);
+    if (it != g_blockIds.end())
+    {
+        return it->second;
+    }
+    const unsigned id = static_cast<unsigned>(g_blockIds.size() + 1);
+    g_blockIds.emplace(host, id);
+    return id;
+}
+
+static long long ReadRaw(const HostFile * f, void * buffer, unsigned long size, long long at)
+{
+    if (f->zar)
+    {
+        return d3_zar_read(f->zar, at, buffer, size);
+    }
+    return f->packed ? d3_pack_read(f->fd, f->base, f->size, at, buffer, size) : pread(f->fd, buffer, size, at);
+}
+
+// The block <index> of <f>, held (let go with PreloadBytesLetGo), or null if it can't be read.
+static PreloadBytes * BlockGet(const HostFile * f, long long index)
+{
+    const unsigned long long key = (static_cast<unsigned long long>(f->blocks) << 40) | static_cast<unsigned long long>(index);
+    {
+        std::lock_guard<std::mutex> lock(g_blockLock);
+        auto it = g_blocks.find(key);
+        if (it != g_blocks.end())
+        {
+            it->second.used = ++g_blockClock;
+            return PreloadBytesHold(it->second.bytes);
+        }
+    }
+    const long long at = index * kBlockBytes;
+    const long long want = f->size - at < kBlockBytes ? f->size - at : kBlockBytes;
+    if (want <= 0)
+    {
+        return nullptr;
+    }
+    PreloadBytes * bytes = PreloadBytesNew(want);
+    long long done = 0;
+    while (bytes && done < want)
+    {
+        const long long n = ReadRaw(f, bytes->data + done, static_cast<unsigned long>(want - done), at + done);
+        if (n <= 0)
+        {
+            break;
+        }
+        done += n;
+    }
+    if (!bytes || done != want)
+    {
+        PreloadBytesLetGo(bytes);
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> lock(g_blockLock);
+    auto it = g_blocks.find(key);
+    if (it != g_blocks.end())
+    {
+        // (Another thread read it meanwhile.)
+        PreloadBytesLetGo(bytes);
+        it->second.used = ++g_blockClock;
+        return PreloadBytesHold(it->second.bytes);
+    }
+    const size_t most = static_cast<size_t>(BlockMaxBytes() / kBlockBytes);
+    while (!g_blocks.empty() && g_blocks.size() >= most)
+    {
+        auto oldest = g_blocks.begin();
+        for (auto i = g_blocks.begin(); i != g_blocks.end(); ++i)
+        {
+            if (i->second.used < oldest->second.used)
+            {
+                oldest = i;
+            }
+        }
+        PreloadBytesLetGo(oldest->second.bytes);
+        g_blocks.erase(oldest);
+    }
+    g_blocks.emplace(key, CachedBlock{bytes, ++g_blockClock});
+    return PreloadBytesHold(bytes);
+}
+
 static long long ReadAt(const HostFile * f, void * buffer, unsigned long size, long long at)
 {
+    if (f->blocks && size < kBlockSmall && at >= 0 && at < f->size)
+    {
+        const long long index = at / kBlockBytes;
+        PreloadBytes * block = BlockGet(f, index);
+        if (block)
+        {
+            // (Up to the end of this block; ReadFile asks again for the rest.)
+            const long long offset = at - index * kBlockBytes;
+            long long n = block->size - offset;
+            n = n < static_cast<long long>(size) ? n : static_cast<long long>(size);
+            memcpy(buffer, block->data + offset, static_cast<size_t>(n));
+            PreloadBytesLetGo(block);
+            return n;
+        }
+    }
     if (f->memory)
     {
         if (at >= f->size)
@@ -908,6 +1047,11 @@ Result OpenFile(FileHandle * out, const char * path, int mode)
                 }
                 file = HostFile{0, false, 0, size, nullptr, bytes};
             }
+        }
+        else if (size > WholeMaxBytes())
+        {
+            file.size = size;
+            file.blocks = BlockId(host);
         }
     }
     // D3_FS_TRACE=1 lists every file the game opens, and which ones were not there.
