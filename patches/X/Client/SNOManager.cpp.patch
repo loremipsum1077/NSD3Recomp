@@ -22,3 +22,28 @@ void D3ModWaitDeferred()
 BOOL WaitForSNOs(const SNONameArray & container, SNOName * ptSNONameReason, BOOL fIgnoreExpiredLoadingScreen) {
     if (s_bD3DeferWaits) { for (uint32 i = 0; i < container.size(); ++i) s_tD3Deferred.push_back(container[i]); return FALSE; }
 @@ end
+
+# Issue 304: the main thread's waits here (a scene's files on arrival: most of the town arrival
+# hitch on the test PC) load files read ahead in Prefetch::Update, then sleep 1 ms each time
+# round, even when more files are already read and waiting to be loaded: a third of the hitch
+# was spent asleep. The main thread now sleeps only when no file read ahead is waiting
+# (src/mods/loose_files.cpp; D3_LOOSE_BLOCKED_WAIT=0 keeps the old way). On the original's lines.
+@@ patch mod
+@@ when D3_MOD_LOOSE_FILES
+@@ find
+            m_bHasBlockedThisFrame = fWaited;
+            Sleep(1);
+@@ replace
+            m_bHasBlockedThisFrame = fWaited;
+            { uint32 D3ModLooseBlockedWaitMs(); if (!fMainThread || D3ModLooseBlockedWaitMs()) Sleep(1); }
+@@ end
+
+@@ patch mod
+@@ when D3_MOD_LOOSE_FILES
+@@ find
+            Sleep(1);
+            m_bHasBlockedThisFrame = fWaited;
+@@ replace
+            { uint32 D3ModLooseBlockedWaitMs(); if (!fMainThread || D3ModLooseBlockedWaitMs()) Sleep(1); }
+            m_bHasBlockedThisFrame = fWaited;
+@@ end

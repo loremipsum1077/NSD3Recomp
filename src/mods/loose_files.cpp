@@ -722,6 +722,16 @@ uint32 D3ModLooseBlockedWaitMs()
 }
 }
 
+// The same for SNOManager's WaitForSNOs (patched): it sleeps 1 ms between its updates only
+// when no file read ahead is waiting.
+namespace SNOManager
+{
+uint32 D3ModLooseBlockedWaitMs()
+{
+    return SNOPreload::D3ModLooseBlockedWaitMs();
+}
+}
+
 // The patch's declaration inside Prefetch::Update names this namespace's.
 namespace Prefetch
 {
