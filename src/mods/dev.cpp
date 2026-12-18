@@ -16,6 +16,8 @@
 //     D3_CLASS=<class> makes every developer hero that class (-class): dh, barb, wiz, wd,
 //     monk, crusader or necro. They start with nothing equipped, so a Monk, whose attacks
 //     need no weapon, can fight at once.
+// D3_TEST=<type>  Blizzard's own game test (-test): worlds, openworld, monsters, skills,
+//     networking, perf, skillperf or badlinks (see D3ModDevStartup).
 // D3_MOD_BLIZZCON=1  the BlizzCon show-floor demo, as the -blizzcon argument starts it: an
 //     offline party of level-70 demo heroes, the title screen goes straight to the main menu,
 //     and the game starts in a Greater Rift. The demo's title screen loaded fewer UI files
@@ -63,6 +65,8 @@ bool D3ModHideoutBuilderUpdate(bool bInGame) __attribute__((weak));  // src/mods
 bool D3ModHideoutBuilderOn() __attribute__((weak));
 void D3ModHideoutBuilderClose() __attribute__((weak));
 
+extern char s_szSetReportingFolder[128];  // X/Sigma/ErrorManager/ErrorManager.cpp
+
 void D3ModDevStartup(CmdLineParams & tParams)
 {
     if (D3ModHideoutBuild)
@@ -96,6 +100,40 @@ void D3ModDevStartup(CmdLineParams & tParams)
             {
                 tParams.eTestClassOverride = (PlayerClass)i;
                 fprintf(stderr, "dev: every hero a %s\n", kClasses[i]);
+            }
+        }
+    }
+    // D3_TEST=<type>: the -test option of Blizzard's PC builds (CmdLine.cpp's PARAMTYPE_TEST),
+    // which the release still parses into eTestType but no console can pass: CGame.cpp hands it
+    // to GameTesting::SetTestType once a game starts, which attaches the test's Lua script
+    // (GlobalSNO WorldTest, MonsterTest, SkillsTest...) and Advance() steps through it; errors go
+    // to <type>.txt in the error-reporting folder (D3_TEST_DIR, else the save folder). Like the original, the controller is ignored.
+    const char * szTest = getenv("D3_TEST");
+    if (szTest && *szTest)
+    {
+        static const struct { const char * szName; TestType eType; bool bNoInput; } kTests[] = {
+            {"worlds", TESTTYPE_WORLDS, true}, {"openworld", TESTTYPE_OPEN_WORLD, true},
+            {"monsters", TESTTYPE_MONSTERS, true}, {"skills", TESTTYPE_SKILLS, true},
+            {"networking", TESTTYPE_NETWORKING, true}, {"perf", TESTTYPE_WORLD_PERF, false},
+            {"skillperf", TESTTYPE_SKILL_PERF, true}, {"badlinks", TESTTYPE_BADLINKS, true},
+        };
+        for (const auto & t : kTests)
+        {
+            if (strcasecmp(szTest, t.szName) == 0)
+            {
+                tParams.eTestType = t.eType;
+                if (t.bNoInput && !getenv("D3_TEST_INPUT"))
+                {
+                    tParams.tBitArray.Set(CMDLINE_NO_INPUT_BIT, TRUE);
+                }
+                // The report folder is "data:", which the host can't write: the test's fopen
+                // fails and the game exits ("Game check failed" in SetTestType). D3_TEST_DIR,
+                // else the save folder, else the working folder.
+                const char * szDir = getenv("D3_TEST_DIR");
+                if (!szDir || !*szDir)
+                    szDir = getenv("D3_SAVE_DIR");
+                snprintf(s_szSetReportingFolder, sizeof(s_szSetReportingFolder), "%s", szDir && *szDir ? szDir : ".");
+                fprintf(stderr, "dev: game test %s (type %d), report in %s\n", t.szName, (int)t.eType, s_szSetReportingFolder);
             }
         }
     }

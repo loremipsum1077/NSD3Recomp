@@ -50,13 +50,27 @@
 //                          been sent to yet, once or every so many seconds (a tour of a
 //                          level's monsters, for pictures)
 //       goto <what>        likewise, but to a champion, rare or unique ("elite"), or to anything
-//                          whose actor's name has <what> in it
+//                          whose actor's name has <what> in it (looked for in the whole loaded
+//                          world); "goto =<name>" for that actor name exactly
+//       goto group <name>  next to the nearest living member of an actor group (a quest's
+//                          kill_group objective names one)
+//       encounter <name>   start a boss encounter by its SNO name or its world's name
+//                          (a1trDun_King_Level08), as the boss's portal does: the boss world is
+//                          made and the party sent in
+//       encounter list     list the boss encounters and their worlds (in the log)
+//       goto reset         forget which actors goto has visited, so they may be visited again
 //       zone [<name>]      to one of the player's zones (src/mods/hideout.cpp), by its file's name
 //                          or its number, or to the first
 //       world <name> [start]
 //                          to one of the game's worlds
 //       census             count the monsters, gizmos and items in the hero's world, in the log
 //       weaken             leave the monsters within 60 feet a sliver of life
+//       quest              list the main quests (state, step) and the leading one's current
+//                          objectives, in the log and in status.json ("quests")
+//       quest <name> [<step>]
+//                          jump to a main quest by its SNO name, at its first step or the step
+//                          with that UID, completing the main quests before it (SQuestsAdvanceTo)
+//       quest steps <name> list a quest's steps and each step's objectives
 // The game answers in <save>/cheats/status.json and lists every item, with its in-game
 // name, in <save>/cheats/items.json.
 #include "X/Common/ActorCommonData.h"
@@ -94,6 +108,11 @@
 #include "X/Server/Loot/Loot.h"
 #include "X/Server/SItems.h"
 #include "BlizzardCore/Include/Blizzard/String.h"
+#include "X/Common/Quests/Quests.h"
+#include "X/Common/Definitions/QuestDefinition.h"
+#include "X/Common/World.h"
+#include "X/Common/Definitions/BossEncounterDefinition.h"
+#include "X/Common/SNO/SNOTOC.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -125,6 +144,10 @@ void ACDsIntersectSphere(const WorldPlace & tPlace, const WorldDistance wdRadius
 BOOL ACDWarpToACD(ActorCommonData & tACDToWarp, const ActorCommonData & tACDTarget, const PlayerWarpReason eReason, float flMinWarpRadius);  // X/Server/AI/ActorAI.cpp
 BOOL ACDWarpToTarget(ActorCommonData & tACDToWarp, const Target & tWarpTarget, const PlayerWarpReason eReason, float flMinWarpRadius, BOOL bFailOnBadLocation);  // X/Server/AI/ActorAI.cpp
 
+BOOL SQuestsAdvanceTo(SNO snoQuest, int32 nStepUID, BOOL bAllowRollback);  // X/Server/Quests/SQuests.cpp
+CRefString QuestStepGetName(SNO snoQuest, int32 nStepUID);  // X/Common/Quests/Quests.cpp
+SNO ACDGetLevelArea(const ActorCommonData & tACD);  // X/Common/ActorCommonData.cpp
+
 BOOL ItemMeetsOwnerClassRestrictions(const GBID gbidItem, const PlayerClass ePlayerClass, BOOL bCheckLegendaryClassDropWeight);  // X/Common/Items.cpp
 BOOL ItemCanExtractLegendaryPower(GBID gbidItem);           // X/Common/Items.cpp
 LegendaryPowerSlotType ItemGetLegendaryPowerSlot(GBID gbidItem);  // X/Common/Items.cpp
@@ -146,6 +169,11 @@ bool D3ModZoneGo(ACDID idACDPlayer, const char * szZone) __attribute__((weak)); 
 enum { D3_HOTKEY_LEVEL_MAX = 1 << 0, D3_HOTKEY_PARAGON = 1 << 1, D3_HOTKEY_GOLD = 1 << 2 };
 
 uint32 GameGetServerTime();  // X/Common/GameCommonData.cpp
+namespace BossEncounterManager {
+void TriggerEncounter(SNO snoEncounter, Player * ptPlayer, SWorldID idSWorldOrigin, BOOL bForceImmediateStart);  // X/Server/System/BossEncounter.cpp
+BOOL IsInProgress();             // likewise
+SNO GetActiveEncounterSNO();     // likewise
+}
 
 namespace {
 
@@ -638,7 +666,8 @@ void AssignSkill(ActorCommonData & tHero, const char * szName, int nSlot, int eR
 bool Goto(ActorCommonData & tHero, const char * szWhat = "")
 {
     XPooledDataIDList listACDs(MemoryPoolsGetDATAIDListPool());
-    ACDsIntersectSphere(tHero.GetPlace(), 600.0f, tHero.id, listACDs, ACTOR_SPHERE_TREE_FLAGS_NO_ITEMS);
+    // A named target is looked for in the whole loaded world (tests look for quest targets).
+    ACDsIntersectSphere(tHero.GetPlace(), *szWhat && strcmp(szWhat, "elite") != 0 ? 5000.0f : 600.0f, tHero.id, listACDs, ACTOR_SPHERE_TREE_FLAGS_NO_ITEMS);
     const Vector3D wpHero = tHero.GetPlace().wp;
     ActorCommonData * ptBest = NULL;
     float flBest = 0.0f;
@@ -652,8 +681,9 @@ bool Goto(ActorCommonData & tHero, const char * szWhat = "")
         const bool bElite = strcmp(szWhat, "elite") == 0;
         if (*szWhat && !bElite)
         {
+            // "=name" is that actor exactly (SkeletonKing, not SkeletonKingGizmo).
             CRefString sName = SNOToString(ACTOR_SNO, pt->GetActorSNO());
-            if (!strstr(sName.str(), szWhat))
+            if (szWhat[0] == '=' ? strcmp(sName.str(), szWhat + 1) != 0 : !strstr(sName.str(), szWhat))
             {
                 continue;
             }
@@ -679,6 +709,42 @@ bool Goto(ActorCommonData & tHero, const char * szWhat = "")
     ACDWarpToACD(tHero, *ptBest, (PlayerWarpReason)10, 0.0f);
     CRefString sMonster = SNOToString(ACTOR_SNO, ptBest->GetActorSNO());
     Say(std::string("goto: next to ") + sMonster.str());
+    return true;
+}
+
+// goto group <name>: next to the nearest living member of an actor group (a quest's
+// "kill_group" objective names one), wherever it is in the world; false when none is left.
+bool GotoGroup(ActorCommonData & tHero, const char * szGroup)
+{
+    ActorIDArray * ptMembers = ActorsInGroup(szGroup);
+    const Vector3D wpHero = tHero.GetPlace().wp;
+    ActorCommonData * ptBest = NULL;
+    float flBest = 0.0f;
+    int nAlive = 0;
+    for (int32 i = 0; ptMembers && i < ptMembers->nNumActorIDs; i++)
+    {
+        ActorCommonData * pt = ACDTryToGet(ptMembers->arActorIDs[i]);
+        if (!pt || !pt->IsAlive() || pt->GetPlace().idSWorld != tHero.GetPlace().idSWorld)
+        {
+            continue;
+        }
+        nAlive++;
+        const Vector3D wp = pt->GetPlace().wp;
+        const float fl = (wp.x - wpHero.x) * (wp.x - wpHero.x) + (wp.y - wpHero.y) * (wp.y - wpHero.y);
+        if (!ptBest || fl < flBest)
+        {
+            ptBest = pt;
+            flBest = fl;
+        }
+    }
+    if (!ptBest)
+    {
+        Say(std::string("goto group ") + szGroup + ": none left");
+        return false;
+    }
+    ACDWarpToACD(tHero, *ptBest, (PlayerWarpReason)10, 0.0f);
+    CRefString sMonster = SNOToString(ACTOR_SNO, ptBest->GetActorSNO());
+    Say(std::string("goto group ") + szGroup + ": next to " + sMonster.str() + " (" + std::to_string(nAlive) + " left)");
     return true;
 }
 
@@ -782,6 +848,182 @@ void Weaken(const ActorCommonData & tHero)
     Say("weakened " + std::to_string(nCount) + " monsters");
 }
 
+// quest: the campaign's quests as the server holds them (QuestGlobals' instance list, see the
+// decomp's X/Server/Quests/SQuests.cpp), for unattended tests (tools/autotest). "quest" lists
+// every main quest with its state and step, and the current step's objectives (type, target
+// and counter) for the leading one; "quest <name> [<step>]" jumps there with SQuestsAdvanceTo,
+// which force-completes the main quests before it, as the game's own "start at this quest"
+// does; "quest steps <name>" lists a quest's steps and their objectives.
+std::string gQuestJson;       // the quest list, for status.json (refreshed with it)
+std::string gQuestStepsJson;  // the last "quest steps" answer
+
+const char * ObjectiveTypeName(int eType)
+{
+    static const char * const kNames[] = {"conversation", "possess_item", "kill_monster", "interact_gizmo",
+        "enter_level_area", "enter_scene", "enter_world", "enter_trigger", "complete_quest", "player_flag",
+        "timed_event", "kill_group", "game_flag", "event", "kill_from_group", "kill_from_family",
+        "kill_elite_pack", "kill_any_in_level_area", "kill_all_in_world", "reagents"};
+    return eType >= 0 && eType < (int)(sizeof kNames / sizeof kNames[0]) ? kNames[eType] : "invalid";
+}
+
+const char * QuestStateName(int eState)
+{
+    static const char * const kNames[] = {"unassigned", "active", "completed", "failed"};
+    return eState >= 0 && eState < 4 ? kNames[eState] : "?";
+}
+
+std::string SnoNameText(const SNOName & tName)
+{
+    if (tName.snoHandle == SNO_NONE || tName.snoHandle == 0 || tName.snoGroup == SNOGROUP_NONE)
+    {
+        return "";
+    }
+    return SNOToString(tName.snoGroup, tName.snoHandle).str();
+}
+
+// One step's objective sets as JSON; with a quest instance, each objective's counter too
+// (QuestInstance::arObjectiveState runs on through the sets, as sSQuestsObjectiveSetProcessMessage counts).
+std::string StepObjectivesJson(const QuestDefinition & tDef, int32 nStepUID, const QuestInstance * ptQuest, bool bLog)
+{
+    const uint32 uIndex = QuestStepUIDToIndex(&tDef, nStepUID);
+    if (uIndex == uint32(-1))
+    {
+        return "[]";
+    }
+    const QuestStep & tStep = tDef.arQuestSteps[uIndex];
+    std::string text = "[";
+    const int32 nSets = (int32)(tStep.serStepObjectiveSets.dwSize / sizeof(QuestStepObjectiveSet));
+    int32 nObjective = 0;
+    for (int32 s = 0; s < nSets; s++)
+    {
+        const QuestStepObjectiveSet & tSet = tStep.arStepObjectiveSets[s];
+        const int32 nCount = (int32)(tSet.serStepObjectives.dwSize / sizeof(QuestStepObjective));
+        for (int32 k = 0; k < nCount; k++, nObjective++)
+        {
+            const QuestStepObjective & tObj = tSet.arStepObjectives[k];
+            const std::string sA = SnoNameText(tObj.snoname1), sB = SnoNameText(tObj.snoname2);
+            const int nState = ptQuest && nObjective < 20 ? ptQuest->arObjectiveState[nObjective] : 0;
+            const bool bDone = ptQuest && nObjective < 20 && ptQuest->arObjectiveCompleted[nObjective];
+            char sz[96];
+            snprintf(sz, sizeof sz, "\"set\": %d, \"next\": %d, \"type\": \"%s\", \"param1\": %d, \"param2\": %d", (int)s,
+                     (int)tSet.nNextStepUID, ObjectiveTypeName(tObj.eObjectiveType), (int)tObj.nParam1, (int)tObj.nParam2);
+            text += std::string(nObjective ? ", " : "") + "{" + sz + ", \"target\": " + Json(sA.c_str()) + ", \"target2\": " +
+                    Json(sB.c_str()) + ", \"text\": " + Json(tObj.szParam1_VariableArray ? (const char *)tObj.szParam1_VariableArray : "") +
+                    (ptQuest ? ", \"counter\": " + std::to_string(nState) + ", \"done\": " + (bDone ? "true" : "false") : std::string()) + "}";
+            if (bLog)
+            {
+                fprintf(stderr, "cheats:     objective set %d -> step %d: %s %s %s (param %d/%d)%s%s\n", (int)s, (int)tSet.nNextStepUID,
+                        ObjectiveTypeName(tObj.eObjectiveType), sA.c_str(), sB.c_str(), (int)tObj.nParam1, (int)tObj.nParam2,
+                        ptQuest ? (" counter " + std::to_string(nState)).c_str() : "", bDone ? " done" : "");
+            }
+        }
+    }
+    return text + "]";
+}
+
+void QuestList(bool bLog = true)
+{
+    QuestGlobals * ptGlobals = QuestsGetQuestGlobals();
+    if (!ptGlobals)
+    {
+        if (bLog)
+        {
+            Say("quest: no quests in this game");
+        }
+        return;
+    }
+    const std::string sCurrent = ptGlobals->snoCurrentMainLineQuest == SNO_NONE ? "" : SNOToString(QUEST_SNO, ptGlobals->snoCurrentMainLineQuest).str();
+    std::string text = "{\"current\": " + Json(sCurrent.c_str()) + ", \"current_step\": " + std::to_string((int)ptGlobals->nCurrentMainLineQuestStepUID) + ", \"quests\": [";
+    int nMain = 0;
+    for (POS pos = ptGlobals->tQuestInstanceList.GetHeadPosition(); pos;)
+    {
+        QuestInstance & tQuest = ptGlobals->tQuestInstanceList.GetNext(pos);
+        if (QuestGetQuestType(tQuest.snoQuest) != QUEST_TYPE_MAIN_QUEST)
+        {
+            continue;
+        }
+        ScopedQuestDefinitionLockR pdef(tQuest.snoQuest);
+        const std::string sName = SNOToString(QUEST_SNO, tQuest.snoQuest).str();
+        const std::string sStep = QuestStepGetName(tQuest.snoQuest, tQuest.nCurrentStepUID).str();
+        if (bLog)
+        {
+            fprintf(stderr, "cheats: quest %s (%d) %s step %d %s\n", sName.c_str(), (int)tQuest.snoQuest, QuestStateName(tQuest.eInstanceState),
+                    (int)tQuest.nCurrentStepUID, sStep.c_str());
+        }
+        const bool bLead = tQuest.snoQuest == ptGlobals->snoCurrentMainLineQuest;
+        text += std::string(nMain++ ? ",\n    " : "\n    ") + "{\"name\": " + Json(sName.c_str()) + ", \"sno\": " + std::to_string((int)tQuest.snoQuest) +
+                ", \"act\": " + std::to_string((int)QuestGetAct(tQuest.snoQuest)) + ", \"state\": \"" + QuestStateName(tQuest.eInstanceState) +
+                "\", \"step\": " + std::to_string((int)tQuest.nCurrentStepUID) + ", \"step_name\": " + Json(sStep.c_str());
+        if (bLead && pdef)
+        {
+            text += ", \"objectives\": " + StepObjectivesJson(*pdef, tQuest.nCurrentStepUID, &tQuest, bLog);
+        }
+        text += "}";
+    }
+    gQuestJson = text + "]}";
+    if (!bLog)
+    {
+        return;
+    }
+    Say("quest: " + std::to_string(nMain) + " main quests, current " + sCurrent + " step " + std::to_string((int)ptGlobals->nCurrentMainLineQuestStepUID));
+}
+
+void QuestSteps(const char * szQuest)
+{
+    const SNO sno = SNOFileLookupGUID(QUEST_SNO, szQuest);
+    if (sno == SNO_NONE)
+    {
+        Say(std::string("quest: no quest named ") + szQuest);
+        return;
+    }
+    ScopedQuestDefinitionLockR pdef(sno);
+    if (!pdef)
+    {
+        Say(std::string("quest: could not load ") + szQuest);
+        return;
+    }
+    std::string text = "{\"quest\": " + Json(szQuest) + ", \"steps\": [";
+    for (int32 i = 0; i < pdef->nNumQuestSteps; i++)
+    {
+        const QuestStep & tStep = pdef->arQuestSteps[i];
+        const char * szStep = tStep.szStepName_VariableArray ? (const char *)tStep.szStepName_VariableArray : "";
+        fprintf(stderr, "cheats: quest %s step %d %s\n", szQuest, (int)tStep.nUID, szStep);
+        text += std::string(i ? ",\n    " : "\n    ") + "{\"uid\": " + std::to_string((int)tStep.nUID) + ", \"name\": " + Json(szStep) +
+                ", \"objectives\": " + StepObjectivesJson(*pdef, tStep.nUID, NULL, true) + "}";
+    }
+    gQuestStepsJson = text + "]}";
+    Say(std::string("quest: ") + szQuest + " has " + std::to_string((int)pdef->nNumQuestSteps) + " steps");
+}
+
+void QuestJump(const char * szQuest, int nStep, bool bStep)
+{
+    const SNO sno = SNOFileLookupGUID(QUEST_SNO, szQuest);
+    if (sno == SNO_NONE)
+    {
+        Say(std::string("quest: no quest named ") + szQuest);
+        return;
+    }
+    if (!bStep)
+    {
+        // The quest's first step: the step the unassigned step's objective set leads to, or the first in the list.
+        ScopedQuestDefinitionLockR pdef(sno);
+        if (!pdef || pdef->nNumQuestSteps <= 0)
+        {
+            Say(std::string("quest: ") + szQuest + " has no steps");
+            return;
+        }
+        nStep = pdef->arQuestSteps[0].nUID;
+        if (pdef->tQuestUnassignedStep.serStepObjectiveSets.dwSize >= sizeof(QuestStepObjectiveSet) &&
+            pdef->tQuestUnassignedStep.arStepObjectiveSets[0].nNextStepUID >= 0)
+        {
+            nStep = pdef->tQuestUnassignedStep.arStepObjectiveSets[0].nNextStepUID;
+        }
+    }
+    const BOOL bOK = SQuestsAdvanceTo(sno, nStep, TRUE);
+    Say(std::string("quest: ") + (bOK ? "advanced to " : "could not advance to ") + szQuest + " step " + std::to_string(nStep));
+    QuestList();
+}
+
 void PutAt(ActorCommonData & tHero, float x, float y)
 {
     WorldPlace tWant = tHero.GetPlace();
@@ -834,6 +1076,18 @@ void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonDa
     {
         Census(tACD);
     }
+    else if (strcmp(szLine, "quest") == 0)
+    {
+        QuestList();
+    }
+    else if (sscanf(szLine, "quest steps %127s", szName) == 1)
+    {
+        QuestSteps(szName);
+    }
+    else if (sscanf(szLine, "quest %127s %d", szName, &nValue) >= 1)
+    {
+        QuestJump(szName, nValue, sscanf(szLine, "quest %*s %d", &nValue) == 1);
+    }
     else if (strcmp(szLine, "weaken") == 0)
     {
         Weaken(tACD);
@@ -851,6 +1105,61 @@ void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonDa
     else if (sscanf(szLine, "at %f %f", &flX, &flY) == 2)
     {
         PutAt(tACD, flX, flY);
+    }
+    else if (sscanf(szLine, "goto group %127s", szName) == 1)
+    {
+        GotoGroup(tACD, szName);
+    }
+    else if (strcmp(szLine, "encounter list") == 0)
+    {
+        PooledSNONameList listFiles(GetSnoNameListPool());
+        SNOFileEnumerateSNOsForGroup(BOSS_ENCOUNTER_SNO, &listFiles);
+        for (POS pos = listFiles.GetHeadPosition(); pos;)
+        {
+            SNOName & tFile = listFiles.GetNext(pos);
+            ScopedBossEncounterDefinitionLockR pdef(tFile.snoHandle);
+            CRefString sName = SNOToString(BOSS_ENCOUNTER_SNO, tFile.snoHandle);
+            CRefString sWorld = pdef ? SNOToString(WORLD_SNO, pdef->arrWorlds[0]) : CRefString("");
+            fprintf(stderr, "cheats:   encounter %s world %s\n", sName.str(), sWorld.str());
+        }
+        Say("encounter: " + std::to_string(listFiles.Count()) + " boss encounters listed in the log");
+    }
+    else if (sscanf(szLine, "encounter %127s", szName) == 1)
+    {
+        // A boss encounter, as walking through the boss's portal starts it: its world is made
+        // and the party is sent in, with the boss. By the encounter's SNO name, or (as 2.7.7's
+        // file list leaves most of their names out) by the name of the boss's world.
+        SNO snoEncounter = SNOFileLookupGUID(BOSS_ENCOUNTER_SNO, szName);
+        if (snoEncounter == SNO_NONE)
+        {
+            const SNO snoWorld = SNOFileLookupGUID(WORLD_SNO, szName);
+            PooledSNONameList listFiles(GetSnoNameListPool());
+            SNOFileEnumerateSNOsForGroup(BOSS_ENCOUNTER_SNO, &listFiles);
+            for (POS pos = listFiles.GetHeadPosition(); pos && snoWorld != SNO_NONE;)
+            {
+                SNOName & tFile = listFiles.GetNext(pos);
+                ScopedBossEncounterDefinitionLockR pdef(tFile.snoHandle);
+                if (pdef && pdef->arrWorlds[0] == snoWorld)
+                {
+                    snoEncounter = tFile.snoHandle;
+                    break;
+                }
+            }
+        }
+        if (snoEncounter == SNO_NONE)
+        {
+            Say(std::string("no boss encounter named ") + szName);
+        }
+        else
+        {
+            BossEncounterManager::TriggerEncounter(snoEncounter, &tPlayer, tACD.GetPlace().idSWorld, TRUE);
+            Say(std::string("started boss encounter ") + szName);
+        }
+    }
+    else if (strcmp(szLine, "goto reset") == 0)
+    {
+        gVisited.clear();
+        Say("goto: every actor may be visited again");
     }
     else if (strcmp(szLine, "goto") == 0)
     {
@@ -969,13 +1278,36 @@ void WriteStatus(ActorCommonData * ptACD)
     {
         text += ",\n  \"level\": " + std::to_string(Level(*ptACD)) + ",\n  \"paragon\": " + std::to_string(Paragon(*ptACD)) +
                 ",\n  \"gold\": " + std::to_string((long long)ptACD->GetCurrencyAmount(CURRENCY_GOLD));
+        const SNO snoWorld = WorldCommonGetWorldSNO(ptACD->GetPlace().idSWorld);
+        const SNO snoArea = ACDGetLevelArea(*ptACD);
+        const Vector3D wp = ptACD->GetPlace().wp;
+        char szAt[64];
+        snprintf(szAt, sizeof szAt, "[%.0f, %.0f, %.0f]", wp.x, wp.y, wp.z);
+        text += ",\n  \"world\": " + Json(snoWorld == SNO_NONE ? "" : SNOToString(WORLD_SNO, snoWorld).str()) +
+                ",\n  \"level_area\": " + Json(snoArea == SNO_NONE ? "" : SNOToString(LEVELAREA_SNO, snoArea).str()) +
+                ",\n  \"at\": " + szAt + ",\n  \"alive\": " + (ptACD->IsAlive() ? "true" : "false");
+        const SNO snoEncounter = BossEncounterManager::IsInProgress() ? BossEncounterManager::GetActiveEncounterSNO() : SNO_NONE;
+        text += ",\n  \"boss_encounter\": " + Json(snoEncounter == SNO_NONE ? "" : SNOToString(BOSS_ENCOUNTER_SNO, snoEncounter).str());
     }
     text += ",\n  \"updated\": " + std::to_string((long long)time(NULL)) + ",\n  \"log\": [";
     for (size_t i = 0; i < gLog.size(); i++)
     {
         text += (i ? ", " : "") + Json(gLog[i].c_str());
     }
-    WriteFile(Folder() + "/status.json", text + "]\n}\n");
+    text += "]";
+    if (ptACD)
+    {
+        QuestList(false);
+    }
+    if (!gQuestJson.empty())
+    {
+        text += ",\n  \"quests\": " + gQuestJson;
+    }
+    if (!gQuestStepsJson.empty())
+    {
+        text += ",\n  \"quest_steps\": " + gQuestStepsJson;
+    }
+    WriteFile(Folder() + "/status.json", text + "\n}\n");
 }
 
 // Game rules (the Mods page's "Game rules" panel): rules.txt in the cheats folder holds

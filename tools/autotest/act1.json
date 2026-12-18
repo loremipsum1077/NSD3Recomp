@@ -1,0 +1,40 @@
+{
+  "name": "Act I",
+  "comment": "Quest, step, world and actor names are the game's own SNO names: no game data is in this file. Steps are a quest's step UIDs, as the cheat 'quest steps <name>' lists them. Segments must stay in campaign order: jumping to a quest completes the ones before it, and a completed quest can't be jumped back to.",
+  "status": "First test on PS4 data: SkeletonKing passes from the crypt to Cain (about 150 s). The town segments fail: Fallen Star's spawner gizmos never die after a jump, and Leah, and Cain at Blacksmith step 64, don't take the conversation when the quest was jumped to inside the town.",
+  "menu": ["DOWN", "A", "UP", "A", "A", "A", "A", "LEFT", "A"],
+  "mods": {"no_damage": 1, "one_hit_kill": 1},
+  "rules": ["KEEP_ALL_SCENES_ACTIVE on"],
+  "hints": {
+    "enter_level_area:A1_trOUT_NewTristram": [{"cmd": ["world trOUT_Town"]}, {"wait": 12}, {"cmd": ["at 3000 2829"]}, {"wait": 2}],
+    "event:PlayerNearSKCryptEntrance": [{"cmd": ["goto reset", "goto trDun_SkeletonKing_Sealed_Door"]}, {"wait": 4}],
+    "event:SKBridgeDestroyed": [{"cmd": ["encounter a1trDun_King_Level08"]}, {"wait": 15},
+                                {"cmd": ["goto reset", "goto trDun_SkeletonKing_Bridge_Active"]}, {"wait": 6}],
+    "event:SKGateOpen": [{"cmd": ["goto reset", "goto trDun_Cath_Gate_B_SkeletonKing"]}, {"wait": 4},
+                         {"repeat": [{"cmd": ["goto"]}, {"press": ["A", "A", "A", "A"]}, {"wait": 1}], "times": 5}],
+    "interact_gizmo:SkeletonKingGizmo": [{"cmd": ["goto reset", "goto =SkeletonKingGizmo"]}, {"wait": 1}, {"press": ["A"]}, {"wait": 12}],
+    "event:SkeletonKingDead": [{"cmd": ["goto reset", "goto =SkeletonKing"]}, {"wait": 0.5}, {"press": ["A", "A", "A", "A", "A", "A"]}],
+    "enter_world:a1trDun_Tyrael_Level09": [{"cmd": ["goto reset", "goto =g_Portal_Rectangle_Blue"]}, {"wait": 1}, {"press": ["A"]}, {"wait": 1},
+                                           {"press": ["A"]}, {"wait": 12}],
+    "event:StrangerLeavesCrater": [{"talk": "Stranger_Crater"}, {"wait": 5}],
+    "conversation:Leah_BarIntro": [{"talk": "Leah"}],
+    "conversation:BlacksmithIntro_New": [{"talk": "Blacksmith"}],
+    "conversation:Blacksmith_Wife_TransformationCallout": [{"wait": 4}, {"press": ["B", "B"]}]
+  },
+  "segments": [
+    {"quest": "ProtectorOfTristram", "title": "The Fallen Star: the first waves at the gate", "step": 66,
+     "kinds": ["kill group (spawners)"], "budget": 60, "expect_step": 42},
+    {"quest": "ProtectorOfTristram", "title": "The Fallen Star: talk to Leah", "step": 42,
+     "world": "trOUT_Town", "world_first": true, "setup_after_world": ["at 3000 2829"], "world_wait": 12,
+     "kinds": ["conversation"], "budget": 60, "expect_step": 75},
+    {"quest": "Blacksmith", "title": "A Shattered Crown: Cain, the blacksmith and his wife", "step": 64,
+     "world": "trOUT_Town", "world_first": true, "setup_after_world": ["at 3000 2829"], "world_wait": 12,
+     "kinds": ["conversation", "kill group", "kill named monster"], "budget": 180, "expect_step": 45,
+     "actions": [{"solve": true, "steps": 4}]},
+    {"quest": "SkeletonKing", "title": "Reign of the Black King: crypt, bridge, gate, crown, the King, the crater, Cain", "step": 66,
+     "world": "a1trDun_Level07", "setup": ["item SkeletonKingCrown"], "world_first": true, "world_may_change": true,
+     "kinds": ["enter area", "boss portal", "kill group", "interact", "boss kill", "enter world", "conversation"],
+     "budget": 420, "expect_step": "completed",
+     "actions": [{"solve": true, "steps": 20}]}
+  ]
+}
