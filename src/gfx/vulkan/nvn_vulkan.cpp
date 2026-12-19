@@ -45,6 +45,9 @@
 #endif
 #include <SDL.h>
 #include <SDL_vulkan.h>
+#ifdef __ANDROID__
+#include <SDL_syswm.h>
+#endif
 
 #include <math.h>
 #include <stdio.h>
@@ -91,7 +94,7 @@
     X(vkGetPhysicalDeviceFeatures) X(vkGetPhysicalDeviceFeatures2) X(vkGetPhysicalDeviceFormatProperties) X(vkCreateDevice) X(vkGetDeviceProcAddr) \
     X(vkEnumerateDeviceExtensionProperties) X(vkGetPhysicalDeviceSurfaceSupportKHR)                               \
     X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) X(vkGetPhysicalDeviceSurfaceFormatsKHR)                         \
-    X(vkGetPhysicalDeviceSurfacePresentModesKHR)
+    X(vkGetPhysicalDeviceSurfacePresentModesKHR) X(vkDestroySurfaceKHR)
 #define D3_VK_DEVICE(X)                                                                                            \
     X(vkGetDeviceQueue) X(vkDeviceWaitIdle) X(vkQueueSubmit) X(vkQueueWaitIdle) X(vkCreateCommandPool)            \
     X(vkResetCommandPool) X(vkAllocateCommandBuffers) X(vkBeginCommandBuffer) X(vkEndCommandBuffer)                \
@@ -4473,7 +4476,7 @@ VkPresentModeKHR g_presentMode = VK_PRESENT_MODE_FIFO_KHR;
 static void SetPresentMode()
 {
     g_presentMode = VK_PRESENT_MODE_FIFO_KHR;
-    if (!d3_vsync())
+    if (!d3_vsync() && g_surface)
     {
         uint32_t pm = 0;
         vkGetPhysicalDeviceSurfacePresentModesKHR(g_gpu, g_surface, &pm, nullptr);
@@ -4605,10 +4608,85 @@ bool SwapchainStale()
            (caps.currentExtent.width != g_swapExtent.width || caps.currentExtent.height != g_swapExtent.height);
 }
 
+void DropSwapchain()
+{
+    if (g_swapchain)
+    {
+        vkDeviceWaitIdle(g_device);
+        d3post::SwapchainChanged();
+        g_swapGeneration++;
+        vkDestroySwapchainKHR(g_device, g_swapchain, nullptr);
+        g_swapchain = VK_NULL_HANDLE;
+        g_swapImages.clear();
+    }
+}
+
+// The system took the window's surface away: Android does when the game goes to the background
+// or the screen goes off, and gives the window another when it comes back. Nothing can be shown
+// on the old one again, so a surface is made for the new one (MakeSwapchain). Any call that
+// takes the surface or the swap chain can be the first to say so.
+bool g_surfaceLost;
+
+bool SurfaceLost(VkResult r)
+{
+    g_surfaceLost = g_surfaceLost || r == VK_ERROR_SURFACE_LOST_KHR;
+    return r == VK_ERROR_SURFACE_LOST_KHR;
+}
+
+bool RemakeSurface()
+{
+    DropSwapchain();        // before its surface
+    if (g_surface)
+    {
+        fprintf(stderr, "vulkan: the system took the window's surface away; waiting for another\n");
+        vkDestroySurfaceKHR(g_instance, g_surface, nullptr);
+        g_surface = VK_NULL_HANDLE;
+    }
+    SDL_Window * window = static_cast<SDL_Window *>(d3_window_sdl());
+#ifdef __ANDROID__
+    // In the background the window has none, and SDL would pass that on to the driver.
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    if (!SDL_GetWindowWMInfo(window, &info) || !info.info.android.window)
+    {
+        return false;
+    }
+#endif
+    VkSurfaceKHR made = VK_NULL_HANDLE;
+    if (!SDL_Vulkan_CreateSurface(window, g_instance, &made))
+    {
+        return false;
+    }
+    VkBool32 present = VK_FALSE;
+    if (vkGetPhysicalDeviceSurfaceSupportKHR(g_gpu, g_queueFamily, made, &present) != VK_SUCCESS || !present)
+    {
+        vkDestroySurfaceKHR(g_instance, made, nullptr);
+        return false;
+    }
+    g_surface = made;
+    g_surfaceLost = false;
+    g_swapFailure.failed = false;
+    SetPresentMode();       // (Vsync may have been changed meanwhile)
+    fprintf(stderr, "vulkan: the window has a surface again\n");
+    return true;
+}
+
 bool MakeSwapchain()
 {
-    VkSurfaceCapabilitiesKHR caps;
-    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_gpu, g_surface, &caps);
+    if (g_surfaceLost && !RemakeSurface())
+    {
+        return false;       // tried again at the next frame
+    }
+    VkSurfaceCapabilitiesKHR caps = {};
+    const VkResult known = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_gpu, g_surface, &caps);
+    if (SurfaceLost(known))
+    {
+        DropSwapchain();    // so that the next frame comes back here for another surface
+    }
+    if (known != VK_SUCCESS)
+    {
+        return false;
+    }
     UnturnSurface(caps);
     if (caps.currentExtent.width == 0 || caps.currentExtent.height == 0)
     {
@@ -4690,6 +4768,7 @@ bool MakeSwapchain()
     const VkResult result = vkCreateSwapchainKHR(g_device, &ci, nullptr, &made);
     if (result != VK_SUCCESS)
     {
+        SurfaceLost(result);
         if (!g_swapFailure.failed)
         {
             fprintf(stderr, "vulkan: could not create a %ux%u swap chain (%d); trying again when the window's size changes\n",
@@ -4700,15 +4779,7 @@ bool MakeSwapchain()
         g_swapFailure.at = std::chrono::steady_clock::now();
         // The old swap chain is retired even so: it can show nothing more, and the next
         // attempt starts without it.
-        if (g_swapchain)
-        {
-            vkDeviceWaitIdle(g_device);
-            d3post::SwapchainChanged();
-            g_swapGeneration++;
-            vkDestroySwapchainKHR(g_device, g_swapchain, nullptr);
-            g_swapchain = VK_NULL_HANDLE;
-            g_swapImages.clear();
-        }
+        DropSwapchain();
         return false;
     }
     if (g_swapFailure.failed)
@@ -4716,13 +4787,7 @@ bool MakeSwapchain()
         fprintf(stderr, "vulkan: swap chain made again at %ux%u\n", g_swapExtent.width, g_swapExtent.height);
         g_swapFailure.failed = false;
     }
-    if (g_swapchain)
-    {
-        vkDeviceWaitIdle(g_device);
-        d3post::SwapchainChanged();
-        g_swapGeneration++;
-        vkDestroySwapchainKHR(g_device, g_swapchain, nullptr);
-    }
+    DropSwapchain();
     g_swapchain = made;
     vkGetSwapchainImagesKHR(g_device, g_swapchain, &n, nullptr);
     g_swapImages.resize(n);
@@ -5437,8 +5502,16 @@ void OverlayDraw(VkCommandBuffer, VkImage) {}
 void LoadingFrame(double seconds)
 {
     std::unique_lock<std::recursive_mutex> lock(g_lock, std::try_to_lock);
-    if (!lock.owns_lock() || !g_device || !g_swapchain || g_framesPresented)
+    if (!lock.owns_lock() || !g_device || g_framesPresented)
     {
+        return;
+    }
+    if (!g_swapchain)
+    {
+        if (g_surfaceLost)
+        {
+            MakeSwapchain();
+        }
         return;
     }
     static VkCommandBuffer s_cmd;
@@ -5482,7 +5555,7 @@ void LoadingFrame(double seconds)
     }
     uint32_t imageIndex = 0;
     VkResult r = vkAcquireNextImageKHR(g_device, g_swapchain, 0, s_acquired, VK_NULL_HANDLE, &imageIndex);
-    if (r == VK_ERROR_OUT_OF_DATE_KHR)
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || SurfaceLost(r))
     {
         vkDeviceWaitIdle(g_device);
         MakeSwapchain();
@@ -5525,7 +5598,7 @@ void LoadingFrame(double seconds)
     pi.pImageIndices = &imageIndex;
     r = vkQueuePresentKHR(g_queue, &pi);
     DeviceLost(vkQueueWaitIdle(g_queue), "the loading bar");       // the command buffer and the bar's buffer are reused
-    if (r == VK_ERROR_OUT_OF_DATE_KHR || (r == VK_SUBOPTIMAL_KHR && SwapchainStale()))
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || SurfaceLost(r) || (r == VK_SUBOPTIMAL_KHR && SwapchainStale()))
     {
         MakeSwapchain();
     }
@@ -5590,7 +5663,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             g_presentHeight = source->height;
             VkResult r = vkAcquireNextImageKHR(g_device, g_swapchain, UINT64_MAX, Cur().acquired, VK_NULL_HANDLE, &imageIndex);
             DeviceLost(r, "the window's next image");
-            if (r == VK_ERROR_OUT_OF_DATE_KHR)
+            if (r == VK_ERROR_OUT_OF_DATE_KHR || SurfaceLost(r))
             {
                 vkDeviceWaitIdle(g_device);
                 MakeSwapchain();
@@ -5695,7 +5768,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             DeviceLost(r, "showing the frame");
             // No wait for the GPU here: the next frame is recorded into the next slot while
             // this one is drawn (the game's data was copied as each command was recorded).
-            if (r == VK_ERROR_OUT_OF_DATE_KHR || (r == VK_SUBOPTIMAL_KHR && SwapchainStale()))
+            if (r == VK_ERROR_OUT_OF_DATE_KHR || SurfaceLost(r) || (r == VK_SUBOPTIMAL_KHR && SwapchainStale()))
             {
                 MakeSwapchain();
             }
