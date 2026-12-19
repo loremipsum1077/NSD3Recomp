@@ -98,6 +98,7 @@ std::atomic<int> g_lastKeyboard{-1};
 // A controller was used since the mouse last moved or clicked: the Hide mouse pointer mod
 // (setting hide_cursor, issue #399; on by default) hides the pointer while it is set (FollowCursorHiding).
 std::atomic<bool> g_padSinceMouse{false};
+struct AIPad { int x, y, button; Uint32 until; } g_ai[kPlayers];  // under g_lock
 d3_pad_state g_others[kPlayers];  // players 2-4 (index 1-3), under g_lock
 // The rumble the game asked for, per player (d3_input_rumble): the low motor's strength in the
 // low 16 bits and the high motor's above, 0-65535 each. Sent to the controller by FollowRumble.
@@ -341,6 +342,7 @@ const struct { const char * name; int button; } kNames[] = {
 // file, for a tenth of a second each, a quarter of a second apart, in order:
 // `echo A >> /path/to/file`. Names as in D3_INPUT_SCRIPT ("L3+R3" presses both); a line SHOT saves the next
 // frame shown as /path/to/file-<n>.png (on the Metal renderer).
+int g_filePlayer;  // "P2 A" presses player two's button (with D3_EXTRA_PADS)
 uint64_t FileButtons()
 {
     static const char * path = getenv("D3_INPUT_FILE");
@@ -406,6 +408,12 @@ uint64_t FileButtons()
                 }
                 g_fileKeys[key] = keyDown;
             }
+        }
+        g_filePlayer = 0;
+        if (line[0] == 'P' && line[1] >= '1' && line[1] <= '4' && line[2] == ' ')
+        {
+            g_filePlayer = line[1] - '1';
+            memmove(line, line + 3, strlen(line + 3) + 1);
         }
         line[strcspn(line, " ")] = '\0';
         if (strcmp(line, "SHOT") == 0)
@@ -797,7 +805,27 @@ void Sample()
         }
     }
 
-    const uint64_t scripted = ScriptedButtons();
+    pthread_mutex_lock(&g_lock);
+    for (int p = 1; p < kPlayers; p++)
+    {
+        if (!g_ai[p].until || SDL_TICKS_PASSED(SDL_GetTicks(), g_ai[p].until))
+        {
+            continue;
+        }
+        others[p].leftX = Clamp(others[p].leftX + g_ai[p].x);
+        others[p].leftY = Clamp(others[p].leftY + g_ai[p].y);
+        if (g_ai[p].button >= 0)
+        {
+            others[p].buttons |= 1ull << g_ai[p].button;
+        }
+    }
+    pthread_mutex_unlock(&g_lock);
+    uint64_t scripted = ScriptedButtons();
+    if (g_filePlayer)
+    {
+        others[g_filePlayer].buttons |= scripted;
+        scripted = 0;
+    }
     s.buttons |= scripted;
     ScriptedMouse();
 
@@ -1814,6 +1842,15 @@ extern "C" void d3_campaign_qa_pad(int x, int y, int button, int active)
     g_qaButton = button;
     if (!active) g_qaRollX = g_qaRollY = 0;
     g_qaUntil = active ? (SDL_GetTicks() + QaMs(120)) | 1 : 0;
+    pthread_mutex_unlock(&g_lock);
+}
+
+// An AI teammate's controller (src/mods/ai_teammates.inc). It lets go by itself.
+extern "C" void d3_ai_pad(int player, int x, int y, int button)
+{
+    if (player < 1 || player >= kPlayers) return;
+    pthread_mutex_lock(&g_lock);
+    g_ai[player] = {x, y, button, SDL_GetTicks() + QaMs(150)};
     pthread_mutex_unlock(&g_lock);
 }
 

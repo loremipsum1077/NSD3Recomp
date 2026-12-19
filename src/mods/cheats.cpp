@@ -37,6 +37,9 @@
 //                          put a skill on the hero's skill slot 0-5 (default 0) with rune A-E
 //                          (default none), as a quest script does (PlayerAssignSkillToSlot): a
 //                          new skill made in the Asset Studio, by its Power's SNO name
+//       wear <name>        give an item and put it straight on
+//       kit                print the hero's skills, gear and what its class can learn, in the log
+//       p2|p3|p4 <command> any of these for another hero on this machine
 //       numbers on|off     show or hide floating damage numbers (the game options' Damage
 //                          Numbers box), for a skill test's pictures
 //       warden <command>                   legacy alias for asset
@@ -64,6 +67,7 @@
 #include "X/Common/AnimPlayer.h"
 #include "X/Server/Powers/PowerAPI.h"
 #include "X/Server/Powers/PowerHelper.h"
+void ACDInventoryWhereCanThisGo(const ActorCommonData &, const GBID, int32 &, InventorySlotType *);  // X/Common/ActorInventory.cpp
 #include <cerrno>
 #include <cmath>
 #include "X/Common/Definitions/GameBalanceDefinition.h"
@@ -799,6 +803,50 @@ void PutAt(ActorCommonData & tHero, float x, float y)
     Where(tHero);
 }
 
+// Put a new item straight on, where the menus would not let a hero change (a test in a rift).
+void Wear(ActorCommonData & tACD, const char * szName)
+{
+    ActorCommonData * ptItem = ACDTryToGet(ItemGiveToPlayer(tACD.id, szName, NULL, NULL, NULL, NULL, NULL, NULL));
+    int32 nSlots = 0;
+    InventorySlotType aeWhere[4] = {(InventorySlotType)-1, (InventorySlotType)-1, (InventorySlotType)-1, (InventorySlotType)-1};
+    if (!ptItem)
+        return Say(std::string("no item named ") + szName);
+    ptItem->AttributesSetInt(FastAttribKey(ATTRIBUTE_UNIDENTIFIED), 0);
+    ACDInventoryWhereCanThisGo(tACD, ptItem->hGB.gbid, nSlots, aeWhere);
+    for (int i = 0; i < nSlots && i < 4; i++)
+    {
+        if (ACDInventoryGetSquareItem(tACD, aeWhere[i], IVector2D(0, 0)) != ACDID_INVALID)
+            continue;
+        InventoryLocation tWhere;
+        ACDInventoryLocationSet(tWhere, tACD.id, aeWhere[i], 0, 0);
+        return Say(std::string(ACDInventoryMove(*ptItem, tWhere) ? "wears " : "cannot wear ") + szName);
+    }
+    Say(std::string("no free slot for ") + szName);
+}
+
+void Kit(Player & tPlayer, ActorCommonData & tACD)
+{
+    for (int i = 0; i < 6; i++)
+    {
+        const auto & s = tPlayer.tHeroStateData.tSavedData.tActiveSkills[i];
+        fprintf(stderr, "cheats: kit slot %d: %s rune %d\n", i, SNOToString(POWER_SNO, s.snoSkill).str(), (int)s.eRuneType);
+    }
+    ACDIterator it;
+    while (ActorCommonDataIterate(it))
+    {
+        ActorCommonData * ptItem = it.ptElement;
+        if (ptItem && ptItem->IsItem() && ptItem->GetInventoryLocation().idACDContainer == tACD.id)
+            fprintf(stderr, "cheats: kit item in %d: %s\n", (int)ptItem->GetInventoryLocation().eSlot, GBIDToString(ptItem->hGB.gbid, GB_ITEMS, FALSE).str());
+    }
+    ScopedSkillKitDefinitionLockR pdef(tACD.GetSkillKit());
+    if (!pdef)
+        return;
+    for (uint32 i = 0; i < pdef->serActiveSkillEntries.dwSize / sizeof(ActiveSkillEntry); i++)
+        fprintf(stderr, "cheats: kit skill %s\n", SNOToString(POWER_SNO, pdef->arActiveSkillEntries[i].snoPower).str());
+    for (uint32 i = 0; i < pdef->serTraitEntries.dwSize / sizeof(TraitEntry); i++)
+        fprintf(stderr, "cheats: kit passive %s\n", SNOToString(POWER_SNO, pdef->arTraitEntries[i].snoPower).str());
+}
+
 void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonData & tACD)
 {
     char szRarity[16] = {};
@@ -810,7 +858,25 @@ void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonDa
     int nAct = 0;
     float flX = 0.0f;
     float flY = 0.0f;
-    if (strcmp(szLine, "cube") == 0)
+    if (szLine[0] == 'p' && szLine[1] >= '2' && szLine[1] <= '4' && szLine[2] == ' ')
+    {
+        // The same for another hero on this machine, by its controller.
+        Player * ptOther = PlayerGetByControllerIndex(szLine[1] - '1');
+        ActorCommonData * ptOtherACD = ptOther ? ACDTryToGet(ptOther->idPlayerACD) : NULL;
+        if (ptOtherACD)
+            Run(szLine + 3, *ptOther, ptOther->idPlayerACD, *ptOtherACD);
+        else
+            Say(std::string("no such player: ") + szLine);
+    }
+    else if (strcmp(szLine, "kit") == 0)
+    {
+        Kit(tPlayer, tACD);
+    }
+    else if (sscanf(szLine, "wear %127s", szName) == 1)
+    {
+        Wear(tACD, szName);
+    }
+    else if (strcmp(szLine, "cube") == 0)
     {
         UnlockCube(tPlayer);
     }

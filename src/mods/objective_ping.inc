@@ -16,6 +16,7 @@ void D3ModObjectivePing()
 {
 #ifdef D3_NO_SWITCH
     CampaignTick();
+    AITeammates::Tick();
 #endif
     if (!d3_mod_on("objective_ping") || !sgtMinimapGlobals)
         return;

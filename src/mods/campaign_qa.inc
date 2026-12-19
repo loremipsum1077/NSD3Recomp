@@ -14,6 +14,7 @@
 #include "X/Common/SceneCommon.h"
 #include "X/Common/Definitions/SceneDefinition.h"
 #include <chrono>
+#include <unistd.h>
 #include <string>
 #include <vector>
 #include "campaign_nav.inc"
@@ -245,3 +246,5 @@ static void CampaignTick()
     d3_campaign_qa_pad(x,y,button,1);
     d3_campaign_qa_dodge(dodge ? x : 0, dodge ? y : 0);
 }
+
+#include "ai_teammates.inc"
