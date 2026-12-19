@@ -10,6 +10,7 @@ extern "C" void d3_ai_pad(int player, int x, int y, int button);
 #include <algorithm>
 #include <cctype>
 #include <unordered_map>
+#include "X/Common/Definitions/ActDefinition.h"
 namespace AITeammates {
 
 struct Mind {
@@ -177,14 +178,22 @@ static void Dress(Player *player, ActorCommonData *hero)
         }
 }
 
-// The way to the next rift floor, or the next level: the nearest portal that isn't the one the
-// party came through (the portal nearest to where it arrived).
+// The way to the next rift floor, or the next level: the nearest portal to a floor the party has
+// not been on, or, back on an earlier floor, to the one that came after it. A portal that doesn't
+// say where it goes counts unless it is the one the party came through (near where it first arrived).
 static ActorCommonData *Onward(ActorCommonData *hero)
 {
-    static SWorldID world = SWORLDID_INVALID;
-    static Vector3D arrived;
+    struct Floor { SWorldID world; SNO sno; Vector3D arrived; };
+    static std::vector<Floor> floors;  // in the order they were reached
     const auto here = hero->GetPlace();
-    if (here.idSWorld != world) { world = here.idSWorld; arrived = here.wp; }
+    if (ACDIsInTown(*hero)) floors.clear();
+    size_t now = 0;
+    while (now < floors.size() && floors[now].world != here.idSWorld) ++now;
+    if (now == floors.size())
+    {
+        floors.push_back({here.idSWorld, WorldCommonGetWorldSNO(here.idSWorld), here.wp});
+        fprintf(stderr, "ai: floor %d is %s\n", (int)floors.size(), SNOToString(WORLD_SNO, floors.back().sno).str());
+    }
     ActorCommonData *best = nullptr;
     float near = 1e9f;
     ACDIterator it;
@@ -193,9 +202,58 @@ static ActorCommonData *Onward(ActorCommonData *hero)
         auto *a = it.ptElement;
         if (!a || !a->IsInWorld() || a->IsHidden() || !a->IsGizmo() || a->GetGizmoType() != ACTORGIZMO_PORTAL) continue;
         const auto at = a->GetPlace();
-        if (at.idSWorld != here.idSWorld || hypotf(at.wp.x - arrived.x, at.wp.y - arrived.y) < 30) continue;
+        if (at.idSWorld != here.idSWorld) continue;
+        if (a->ptResolvedDest && a->ptResolvedDest->snoWorld != SNO_NONE)
+        {
+            size_t to = 0;
+            while (to < floors.size() && floors[to].sno != a->ptResolvedDest->snoWorld) ++to;
+            if (to <= now) continue;
+        }
+        else if (hypotf(at.wp.x - floors[now].arrived.x, at.wp.y - floors[now].arrived.y) < 30) continue;
         const float d = hypotf(at.wp.x - here.wp.x, at.wp.y - here.wp.y);
         if (d < near) { near = d; best = a; }
+    }
+    static ACDID told = ACDID_INVALID;
+    if (best && best->id != told)
+    {
+        told = best->id;
+        fprintf(stderr, "ai: portal on floor %d leads to %s\n", (int)now + 1,
+                best->ptResolvedDest ? SNOToString(WORLD_SNO, best->ptResolvedDest->snoWorld).str() : "somewhere unknown");
+    }
+    return best;
+}
+
+// A shut door, gate or lever close by, which the floor plan knows nothing about. One that doesn't
+// open in six seconds of trying is left alone for a minute.
+static ActorCommonData *ShutDoor(ActorCommonData *hero, int64_t tick)
+{
+    struct Try { int64_t spent, last; };
+    static std::unordered_map<uint32, Try> tries;
+    const auto here = hero->GetPlace();
+    ActorCommonData *best = nullptr;
+    float near = 15;
+    ACDIterator it;
+    while (ActorCommonDataIterate(it))
+    {
+        auto *a = it.ptElement;
+        if (!a || !a->IsInWorld() || a->IsHidden() || !a->IsGizmo()) continue;
+        const auto kind = a->GetGizmoType();
+        if (kind != ACTORGIZMO_DOOR && kind != ACTORGIZMO_GATE && kind != ACTORGIZMO_SWITCH && kind != ACTORGIZMO_BREAKABLEDOOR) continue;
+        const auto at = a->GetPlace();
+        const float d = hypotf(at.wp.x - here.wp.x, at.wp.y - here.wp.y);
+        if (at.idSWorld != here.idSWorld || fabsf(at.wp.z - here.wp.z) > 8 || d >= near || !a->IsOperatableGizmo(hero->id, FALSE)) continue;
+        const auto &t = tries[(uint32)a->id];
+        if (t.spent > 6000 && tick - t.last < 60000) continue;
+        near = d;
+        best = a;
+    }
+    if (best)
+    {
+        auto &t = tries[(uint32)best->id];
+        if (tick - t.last > 60000) t.spent = 0;
+        if (!t.spent) fprintf(stderr, "ai: opening %s\n", SNOToString(ACTOR_SNO, best->GetActorSNO()).str());
+        t.spent += 50;
+        t.last = tick;
     }
     return best;
 }
@@ -212,6 +270,7 @@ static void Think(Player *player, ActorCommonData *hero, ActorCommonData *leader
     float dx = 0, dy = 0;
     const char *doing = "wait";
     const bool town = ACDIsInTown(*hero);
+    ActorCommonData *const onward = hero == leader ? Onward(hero) : nullptr;  // always, so it sees where each floor begins
 
     if (tick > mind.dress) { mind.dress = tick + 1500; Dress(player, hero); }
 
@@ -374,7 +433,7 @@ static void Think(Player *player, ActorCommonData *hero, ActorCommonData *leader
     {
         // Wait for the others, then go on to the nearest floor nobody has seen.
         static CampaignNav::Plan plan;
-        auto *door = apart < 26 ? Onward(hero) : nullptr;
+        ActorCommonData *door = apart < 26 ? onward : nullptr;
         if (door)
         {
             const auto at = door->GetPlace().wp;
@@ -382,7 +441,15 @@ static void Think(Player *player, ActorCommonData *hero, ActorCommonData *leader
             if (hypotf(at.x - p.x, at.y - p.y) < 8) { dx = at.x - p.x; dy = at.y - p.y; button = tick % 1000 < 130 ? 0 : -1; }
             else if (!plan.Steer(tick, here.idSWorld, {p.x, p.y}, 1, {at.x, at.y}, at.z, dx, dy)) door = nullptr;
         }
-        if (!door && apart < 26 && plan.Steer(tick, here.idSWorld, {p.x, p.y}, 2, {0, 0}, NAN, dx, dy)) doing = "explore";
+        ActorCommonData *shut = !door && apart < 26 ? ShutDoor(hero, tick) : nullptr;
+        if (shut)
+        {
+            const auto at = shut->GetPlace().wp;
+            doing = "open door";
+            dx = at.x - p.x; dy = at.y - p.y;
+            if (hypotf(dx, dy) < 9) button = tick % 700 < 130 ? 0 : -1;
+        }
+        else if (!door && apart < 26 && plan.Steer(tick, here.idSWorld, {p.x, p.y}, 2, {0, 0}, NAN, dx, dy)) doing = "explore";
     }
 
     if (button < 0 && !foe && !town)
