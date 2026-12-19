@@ -8,6 +8,8 @@
 extern "C" void d3_ai_pad(int player, int x, int y, int button);
 
 #include <algorithm>
+#include <cctype>
+#include <unordered_map>
 namespace AITeammates {
 
 struct Mind {
@@ -15,7 +17,91 @@ struct Mind {
     int64_t cast[6] = {}, potion = 0, until = 0, log = 0, dress = 0, fell = 0;
     int deaths = 0;
     int held = -1;
+    float health = 1;
 };
+
+// How each skill of the builds is meant to be used. A skill that isn't here is a plain attack.
+enum Use {
+    kMain,    // the attack that fills in, and builds the resource
+    kSpend,   // an attack that needs `cost` resource
+    kSpin,    // held down while walking through the enemies
+    kPack,    // worth its cooldown on three or more enemies, or an elite
+    kBuff,    // whenever there is a fight
+    kAlways,  // kept up between fights too
+    kGuard,   // when hurt, crowded, or facing an elite
+    kEscape,  // gets away from danger
+};
+struct Rule { const char *power; Use use; int every; float cost, range; };
+static const Rule kRules[] = {
+    {"Barbarian_Whirlwind", kSpin, 0, 10, 30},          {"Barbarian_Rend", kSpend, 2500, 20, 12},
+    {"Barbarian_GroundStomp", kPack, 4000, 0, 14},      {"Barbarian_FuriousCharge", kPack, 4000, 0, 30},
+    {"Barbarian_WrathOfTheBerserker", kBuff, 2000, 0, 40}, {"Barbarian_BattleRage", kAlways, 60000, 20, 99},
+    {"Barbarian_IgnorePain", kGuard, 4000, 0, 40},      {"X1_Barbarian_WarCry_v2", kAlways, 20000, 0, 99},
+    {"X1_Crusader_FistOfTheHeavens", kSpend, 400, 30, 40}, {"X1_Crusader_SteedCharge", kBuff, 2000, 0, 40},
+    {"X1_Crusader_IronSkin", kGuard, 3000, 0, 40},      {"X1_Crusader_AkaratsChampion", kBuff, 2000, 0, 40},
+    {"X1_Crusader_LawsOfHope", kBuff, 5000, 0, 40},     {"X1_Crusader_Condemn", kPack, 1000, 40, 12},
+    {"X1_Crusader_Provoke", kPack, 4000, 0, 14},
+    {"DemonHunter_Multishot", kSpend, 300, 25, 45},     {"X1_DemonHunter_EvasiveFire", kMain, 0, 0, 40},
+    {"DemonHunter_Preparation", kBuff, 20000, 0, 45},   {"X1_DemonHunter_Vengeance", kBuff, 2000, 0, 45},
+    {"DemonHunter_Vault", kEscape, 1500, 8, 99},        {"X1_DemonHunter_Companion", kPack, 5000, 0, 45},
+    {"X1_Monk_MysticAlly_v2", kPack, 3000, 0, 30},      {"Monk_CycloneStrike", kPack, 2500, 50, 20},
+    {"Monk_WayOfTheHundredFists", kMain, 0, 0, 9},      {"X1_Monk_DashingStrike", kEscape, 2500, 0, 99},
+    {"X1_Monk_Epiphany", kBuff, 2000, 0, 30},           {"Monk_Serenity", kGuard, 3000, 0, 20},
+    {"P6_Necro_SkeleBomb", kPack, 2000, 0, 45},         {"P6_Necro_CommandSkeletons", kBuff, 3000, 50, 45},
+    {"P6_Necro_Revive", kBuff, 1500, 0, 45},            {"P6_Necro_SiphonBlood", kMain, 0, 0, 38},
+    {"P6_Necro_Decrepify", kPack, 6000, 10, 45},        {"P6_Necro_BloodRush", kEscape, 2000, 0, 99},
+    {"P6_Necro_BoneArmor", kGuard, 4000, 0, 14},        {"P6_Necro_LandOfTheDead", kPack, 2000, 0, 45},
+    {"Witchdoctor_PoisonDart", kMain, 0, 0, 38},        {"Witchdoctor_FetishArmy", kBuff, 2000, 0, 45},
+    {"Witchdoctor_Piranhas", kPack, 2000, 60, 38},      {"Witchdoctor_SpiritWalk", kGuard, 3000, 0, 40},
+    {"Witchdoctor_SoulHarvest", kPack, 5000, 12, 16},   {"Witchdoctor_Horrify", kAlways, 8000, 20, 99},
+    {"Witchdoctor_SummonZombieDog", kBuff, 5000, 0, 45}, {"Witchdoctor_Gargantuan", kBuff, 5000, 0, 45},
+    {"Wizard_Hydra", kPack, 5000, 15, 38},              {"Wizard_Blizzard", kPack, 5000, 40, 38},
+    {"Wizard_SpectralBlade", kMain, 0, 0, 13},          {"Wizard_StormArmor", kAlways, 100000, 25, 99},
+    {"x1_Wizard_blackHole", kPack, 3000, 20, 38},       {"Wizard_Teleport", kEscape, 2000, 15, 99},
+};
+
+static const Rule &RuleOf(SNO power)
+{
+    static const Rule plain = {"", kSpend, 4000, 40, 34};
+    static std::unordered_map<int, const Rule *> known;
+    auto found = known.find((int)power);
+    if (found != known.end()) return *found->second;
+    const Rule *rule = &plain;
+    for (const auto &r : kRules)
+        if (SNOFileLookupGUID(POWER_SNO, r.power) == power) rule = &r;
+    return *(known[(int)power] = rule);
+}
+
+// Ground and things in the air that hurt: how far to stay from the middle of it, 0 if harmless.
+static float HazardRadius(SNO actor)
+{
+    static const struct { const char *part; float radius; } kinds[] = {
+        {"desecrator_damage", 9},    {"plagued_endcloud", 13},  {"iceclusters", 17},        {"molten_deathstart", 14},
+        {"molten_deathexpl", 14},    {"molten_trail", 5},       {"petsweep", 14},           {"thunderstorm_impact", 17},
+        {"teleportmine", 6},         {"frozenpulse", 15},       {"orbiter_projectile", 5},  {"orbiter_focalpoint", 5},
+        {"corpsebomber_projectile", 6}, {"corpsebomber_slime", 6}, {"firenova", 8},         {"firering", 10},
+        {"lr_boss_morluspellcaster", 9}, {"firestorm", 9},
+    };
+    static std::unordered_map<int, float> known;
+    auto found = known.find((int)actor);
+    if (found != known.end()) return found->second;
+    std::string name = SNOToString(ACTOR_SNO, actor).str();
+    for (char &c : name) c = (char)tolower((unsigned char)c);
+    float radius = 0;
+    for (const auto &k : kinds)
+        if (name.find(k.part) != std::string::npos) radius = fmaxf(radius, k.radius);
+    return known[(int)actor] = radius;
+}
+
+struct Hazard { float x, y, radius; };
+
+// How deep a spot is in dangerous ground.
+static float Danger(const std::vector<Hazard> &hazards, float x, float y)
+{
+    float sum = 0;
+    for (const auto &h : hazards) sum += fmaxf(0, h.radius + 2 - hypotf(h.x - x, h.y - y));
+    return sum;
+}
 
 static bool Ranged(PlayerClass c)
 {
@@ -72,12 +158,13 @@ static void Dress(Player *player, ActorCommonData *hero)
     }
     // A starter build, for a hero with nothing in a slot. Never over the player's own choice.
     static const char *const kStart[7][6] = {
-        {}, 
-        {"Barbarian_Cleave", "Barbarian_Rend", "Barbarian_GroundStomp", "Barbarian_Overpower", "Barbarian_WarCry", "Barbarian_BattleRage"},
-        {}, 
-        {"Witchdoctor_PoisonDart", "Witchdoctor_ZombieCharger", "Witchdoctor_SummonZombieDog", "Witchdoctor_Gargantuan", "Witchdoctor_SoulHarvest", "Witchdoctor_BigBadVoodoo"},
-        {}, {},
-        {"P6_Necro_BoneSpikes", "P6_Necro_RaiseDead", "P6_Necro_CommandSkeletons", "P6_Necro_CorpseExplosion", "P6_Necro_BoneArmor", "P6_Necro_LandOfTheDead"},
+        {"X1_DemonHunter_EvasiveFire", "DemonHunter_Multishot", "DemonHunter_Vault", "X1_DemonHunter_Companion", "DemonHunter_Preparation", "X1_DemonHunter_Vengeance"},
+        {"Barbarian_Rend", "Barbarian_Whirlwind", "Barbarian_GroundStomp", "Barbarian_IgnorePain", "Barbarian_BattleRage", "Barbarian_WrathOfTheBerserker"},
+        {"Wizard_SpectralBlade", "Wizard_Hydra", "Wizard_StormArmor", "Wizard_Blizzard", "x1_Wizard_blackHole", "Wizard_Teleport"},
+        {"Witchdoctor_PoisonDart", "Witchdoctor_Piranhas", "Witchdoctor_SoulHarvest", "Witchdoctor_SpiritWalk", "Witchdoctor_Horrify", "Witchdoctor_FetishArmy"},
+        {"Monk_WayOfTheHundredFists", "Monk_CycloneStrike", "X1_Monk_MysticAlly_v2", "X1_Monk_DashingStrike", "Monk_Serenity", "X1_Monk_Epiphany"},
+        {"X1_Crusader_Provoke", "X1_Crusader_FistOfTheHeavens", "X1_Crusader_SteedCharge", "X1_Crusader_IronSkin", "X1_Crusader_LawsOfHope", "X1_Crusader_AkaratsChampion"},
+        {"P6_Necro_SiphonBlood", "P6_Necro_SkeleBomb", "P6_Necro_CommandSkeletons", "P6_Necro_Revive", "P6_Necro_BoneArmor", "P6_Necro_BloodRush"},
     };
     const int kind = player->ePlayerClassPortrait;
     for (int i = 0; kind >= 0 && kind < 7 && i < PlayerGetNumAvailableSkillSlots(*hero) && i < 6; ++i)
@@ -119,7 +206,7 @@ static void Think(Player *player, ActorCommonData *hero, ActorCommonData *leader
     const auto here = hero->GetPlace(), lead = leader->GetPlace();
     const auto p = here.wp;
     const PlayerClass kind = player->ePlayerClassPortrait;
-    const float reach = Ranged(kind) ? 32 : 7;
+    const float reach = kind == PLAYER_CLASS_WIZARD ? 12 : Ranged(kind) ? 32 : 7;
     const float far = hypotf(lead.wp.x - p.x, lead.wp.y - p.y);
     int button = -1;
     float dx = 0, dy = 0;
@@ -132,6 +219,12 @@ static void Think(Player *player, ActorCommonData *hero, ActorCommonData *leader
     ActorCommonData *foe = nullptr, *fallen = nullptr;
     float best = 1e9f;
     int close = 0;
+    std::vector<Hazard> hazards;
+    std::vector<Vector3D> crowd;
+    const float health = Health(hero);
+    const bool hurt = health < mind.health - .08f;  // what hit it? see the log below
+    mind.health = health;
+    std::string nearby;
     float awayX = 0, awayY = 0;  // from the enemies close by
     ACDIterator it;
     while (ActorCommonDataIterate(it))
@@ -142,13 +235,63 @@ static void Think(Player *player, ActorCommonData *hero, ActorCommonData *leader
         if (at.idSWorld != here.idSWorld || fabsf(at.wp.z - p.z) > 9) continue;
         const float d = hypotf(at.wp.x - p.x, at.wp.y - p.y), party = hypotf(at.wp.x - lead.wp.x, at.wp.y - lead.wp.y);
         if (PlayerGetByACD(a->id)) { if (!a->IsAlive() && d < 45) fallen = a; continue; }
+        if (!a->IsMonster() && !a->IsItem())
+        {
+            const float radius = HazardRadius(a->GetActorSNO());
+            if (radius > 0 && d < 60) hazards.push_back({at.wp.x, at.wp.y, radius});
+            else if (hurt && d < 14 && !a->IsGizmo()) nearby += std::string(" ") + SNOToString(ACTOR_SNO, a->GetActorSNO()).str();
+            continue;
+        }
         if (!a->IsMonster() || !a->IsAlive() || !a->IsTargetable() || !ACDIsHostile(*hero, *a, FALSE)) continue;
         if (d < 12) { ++close; awayX += (p.x - at.wp.x) / fmaxf(1, d); awayY += (p.y - at.wp.y) / fmaxf(1, d); }
         if (party > 42) continue;
+        crowd.push_back(at.wp);
         const float score = d + .4f * party + 12 * Health(a) - (a->IsElite() ? 18 : 0) - (a->id == mind.target ? 8 : 0);
         if (score < best) { best = score; foe = a; }
     }
     mind.target = foe ? foe->id : ACDID_INVALID;
+    if (!nearby.empty()) fprintf(stderr, "ai: P%d hurt to %.2f near%s\n", player->nControllerIndex + 1, health, nearby.c_str());
+    int pack = 0;
+    if (foe)
+        for (const auto &c : crowd) pack += hypotf(c.x - foe->GetPlace().wp.x, c.y - foe->GetPlace().wp.y) < 18;
+
+    // The skill to press now: the most urgent one that is ready, worth it and in range.
+    auto choose = [&](bool escape) {
+        const auto &skills = player->tHeroStateData.tSavedData.tActiveSkills;
+        static const int urgent[] = {1, 3, 2, 4, 5, 7, 6, 8};  // by Use
+        const float reachFoe = foe ? hypotf(foe->GetPlace().wp.x - p.x, foe->GetPlace().wp.y - p.y) : 1e9f;
+        const bool elite = foe && foe->IsElite();
+        int pick = -1, top = 0;
+        for (int i = 0; i < 6 && i < PlayerGetNumAvailableSkillSlots(*hero); ++i)
+        {
+            if (skills[i].snoSkill == SNO_NONE) continue;
+            static const Rule basic = {"", kMain, 0, 0, 34};
+            const Rule &known = RuleOf(skills[i].snoSkill), &r = i == 0 && !*known.power ? basic : known;
+            if ((r.use == kEscape) != escape || urgent[r.use] <= top) continue;
+            const uint32 ends = hero->AttributesGetInt(MakeAttribKey(ATTRIBUTE_POWER_COOLDOWN, skills[i].snoSkill));
+            if (ends != (uint32)-1 && CGameGetPredictedServerTime() < ends) continue;
+            if (mind.cast[i] && tick - mind.cast[i] < r.every) continue;
+            // A demon hunter's vault costs discipline, its second resource.
+            if (r.cost > 0 && !(kind == PLAYER_CLASS_DEMONHUNTER && r.use == kEscape) && Resource(hero, kind) < r.cost) continue;
+            if (r.use != kAlways && r.use != kEscape && reachFoe > r.range) continue;
+            if (r.use == kPack && pack < 3 && !elite) continue;
+            if (r.use == kGuard && health > .6f && close < 3 && !(elite && reachFoe < 20)) continue;
+            pick = i;
+            top = urgent[r.use];
+        }
+        return pick;
+    };
+    auto press = [&](int slot) {
+        if (slot < 0) return false;
+        const unsigned b = (unsigned)Controller::GetButtonFromSlot(slot, player);
+        if (b >= 16) return false;
+        button = pads[b];
+        mind.cast[slot] = tick;
+        return true;
+    };
+    const float danger = Danger(hazards, p.x, p.y);
+    // The sturdy ones stay in and fight until it costs them something.
+    const bool sturdy = !Ranged(kind) && health > .7f;
 
     auto toward = [&](const WorldPlace &at, float stop) {
         dx = at.wp.x - p.x; dy = at.wp.y - p.y;
@@ -159,15 +302,35 @@ static void Think(Player *player, ActorCommonData *hero, ActorCommonData *leader
         return true;
     };
 
-    if (far > 36) { doing = "catch up"; toward(lead, 3); }
+    if (far > 36) { doing = "catch up"; toward(lead, 3); if (far > 45) press(choose(true)); }
+    else if (danger > 0 && !sturdy)
+    {
+        // The nearest spot out of it that can be walked to, and not away from the party.
+        doing = "dodge";
+        float least = 1e9f, bx = 0, by = 0;
+        for (int i = 0; i < 16; ++i)
+            for (float r : {7.f, 13.f, 20.f})
+            {
+                const float ax = cosf(i * .3927f) * r, ay = sinf(i * .3927f) * r;
+                float foes = 0;
+                for (const auto &c : crowd) foes += hypotf(c.x - p.x - ax, c.y - p.y - ay) < 9;
+                const float cost = 10 * Danger(hazards, p.x + ax, p.y + ay) + 2 * Danger(hazards, p.x + ax / 2, p.y + ay / 2) + r +
+                                   3 * foes + .3f * hypotf(lead.wp.x - p.x - ax, lead.wp.y - p.y - ay);
+                float tx = ax, ty = ay;
+                if (cost < least && CampaignLeg(player, here, tx, ty)) { least = cost; bx = tx; by = ty; }
+            }
+        dx = bx; dy = by;
+        if (danger > 6 || health < .5f) press(choose(true));
+    }
     else if (Health(hero) < .3f && close > 1 && tick % 3000 < 1800)
     {
         doing = "back off";
         const float len = fmaxf(.1f, hypotf(awayX, awayY));
         dx = awayX * 14 / len; dy = awayY * 14 / len;
         CampaignLeg(player, here, dx, dy);
+        if (!press(choose(true))) press(choose(false));
     }
-    else if (fallen && close < 3)
+    else if (fallen && close < 3 && health > .5f && Danger(hazards, fallen->GetPlace().wp.x, fallen->GetPlace().wp.y) == 0)
     {
         doing = "help up";
         if (!toward(fallen->GetPlace(), 5)) { dx = dy = 0; button = 0; }
@@ -176,31 +339,34 @@ static void Think(Player *player, ActorCommonData *hero, ActorCommonData *leader
     {
         const auto at = foe->GetPlace();
         doing = foe->IsElite() ? "fight elite" : "fight";
+        const int pick = choose(false);
+        const bool spin = pick >= 0 && RuleOf(player->tHeroStateData.tSavedData.tActiveSkills[pick].snoSkill).use == kSpin;
         const bool walking = toward(at, reach);
-        if (!walking)
+        if (spin)
         {
+            // Through the enemy and out the other side, weaving, with the button held.
+            doing = "spin";
+            const float len = fmaxf(.1f, hypotf(dx, dy)), side = tick % 1800 < 900 ? 5.f : -5.f;
+            const float tx = dx + dx / len * 8 - dy / len * side, ty = dy + dy / len * 8 + dx / len * side;
+            dx = tx; dy = ty;
+            press(pick);
+        }
+        else
+        {
+            press(pick);
+            // Never walk into dangerous ground after it.
             const float len = fmaxf(.1f, hypotf(dx, dy));
-            const auto &skills = player->tHeroStateData.tSavedData.tActiveSkills;
-            const int slots = PlayerGetNumAvailableSkillSlots(*hero);
-            int pick = -1;
-            for (int i : {2, 3, 4, 5, 1, 0})
+            if (walking && !sturdy && Danger(hazards, p.x + dx / len * 6, p.y + dy / len * 6) > 0)
             {
-                if (i >= slots || skills[i].snoSkill == SNO_NONE) continue;
-                const uint32 ends = hero->AttributesGetInt(MakeAttribKey(ATTRIBUTE_POWER_COOLDOWN, skills[i].snoSkill));
-                if (ends != (uint32)-1 && CGameGetPredictedServerTime() < ends) continue;
-                if (i == 1 && Resource(hero, kind) < 40) continue;
-                if (i > 1 && tick - mind.cast[i] < 4000) continue;
-                pick = i;
-                break;
+                doing = "hold off";
+                if (button < 0) dx = dy = 0;
             }
-            if (pick >= 0)
+            if (!walking)
             {
-                const unsigned b = (unsigned)Controller::GetButtonFromSlot(pick, player);
-                if (b < 16) { button = pads[b]; mind.cast[pick] = tick; }
+                // Face it. A ranged hero that is being crowded steps back between casts.
+                if (Ranged(kind) && kind != PLAYER_CLASS_WIZARD && close > 1 && tick % 1600 < 500) { dx = -dx; dy = -dy; button = -1; doing = "step back"; }
+                else if (len > .1f) { dx /= len; dy /= len; }
             }
-            // Face it. A ranged hero that is being crowded steps back between casts.
-            if (Ranged(kind) && close > 1 && tick % 1600 < 500) { dx = -dx; dy = -dy; button = -1; doing = "step back"; }
-            else if (len > .1f) { dx /= len; dy /= len; }
         }
     }
     else if (far > 11) { doing = "follow"; toward(lead, 3); }
@@ -219,6 +385,11 @@ static void Think(Player *player, ActorCommonData *hero, ActorCommonData *leader
         if (!door && apart < 26 && plan.Steer(tick, here.idSWorld, {p.x, p.y}, 2, {0, 0}, NAN, dx, dy)) doing = "explore";
     }
 
+    if (button < 0 && !foe && !town)
+    {
+        const int pick = choose(false);
+        if (pick >= 0 && RuleOf(player->tHeroStateData.tSavedData.tActiveSkills[pick].snoSkill).use == kAlways) press(pick);
+    }
     if (hero == leader && UIConversation::IsUIBlockingConversationPlaying())
     {
         doing = "talk";

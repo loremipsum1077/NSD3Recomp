@@ -38,6 +38,8 @@
 //                          (default none), as a quest script does (PlayerAssignSkillToSlot): a
 //                          new skill made in the Asset Studio, by its Power's SNO name
 //       wear <name>        give an item and put it straight on
+//       passive <name> [<slot>]            put a passive in slot 0-3
+//       runes <power>      print the names of a skill's runes A-E, in the log
 //       kit                print the hero's skills, gear and what its class can learn, in the log
 //       p2|p3|p4 <command> any of these for another hero on this machine
 //       numbers on|off     show or hide floating damage numbers (the game options' Damage
@@ -867,6 +869,17 @@ void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonDa
             Run(szLine + 3, *ptOther, ptOther->idPlayerACD, *ptOtherACD);
         else
             Say(std::string("no such player: ") + szLine);
+    }
+    else if (sscanf(szLine, "passive %127s %d", szName, &nAct) >= 1)
+    {
+        PlayerAssignTraitToSlot(tACD.id, szName, std::max(0, std::min(nAct, 3)));
+        Say(std::string("passive ") + szName);
+    }
+    else if (sscanf(szLine, "runes %127s", szName) == 1)
+    {
+        const SNO snoPower = SNOFileLookupGUID(POWER_SNO, szName);
+        for (int i = 0; snoPower != SNO_NONE && i < 5; i++)
+            fprintf(stderr, "cheats: %s rune %c is %s\n", szName, 'A' + i, PowerGetRuneName(snoPower, (RuneType)i).str());
     }
     else if (strcmp(szLine, "kit") == 0)
     {
