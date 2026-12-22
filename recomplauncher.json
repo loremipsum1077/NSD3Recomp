@@ -3,6 +3,7 @@
   "format": 1,
   "name": "NSD3Recomp",
   "repo": "loremipsum1077/NSD3Recomp",
+  "handles_discord_presence": true,
   "inputs": [
     {
       "id": "switch",
