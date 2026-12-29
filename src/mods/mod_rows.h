@@ -356,6 +356,8 @@ static const char * const kD3ModStatusRows[][3] = {
 static const char * const kD3ModExperimentalRows[][3] = {
     {"Classless hero", "on classless",
      "Experimental. Use every class's skills: in Skills, page past the last category. They cost your own resource."},
+    {"Dual class", "on dual_class!",
+     "Experimental. Your hero keeps its own class and takes a second class's active skills and one of its passives, which you choose in Skills. Their costs come out of your own resource, and never take more than three quarters of it. Saved with each hero: turning this off asks for a second press, and a hero whose kit no longer has a skill loses it."},
     {"AI heroes", "set ai_heroes 0=Off|1=1|2=2|3=3",
      "Experimental. Heroes of any class that play beside you by themselves, like followers. Each joins a few seconds into a game; the first time you make or choose its hero. They keep their own gear and level."},
     {"Play as", "set ai_hero_control 0=Your hero|1=AI hero 1|2=AI hero 2|3=AI hero 3",
