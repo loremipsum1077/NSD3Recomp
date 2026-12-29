@@ -35,6 +35,9 @@ static const CheckPair sgarCheckPt[] = {
 static const CheckPair sgarCheckPl[] = {
 #include "mods/localization_pl.inc"
 };
+static const CheckPair sgarCheckKo[] = {
+#include "mods/localization_ko.inc"
+};
 #undef D3UI
 }
 
@@ -176,6 +179,8 @@ int main()
                   " A temporada %d termina em %d dia%s.", "{icon:bullet} Adicionar uma nova propriedade", "Pacote PS4");
     CheckLanguage("plPL", "Okno i liczba klatek na sekundę", "Zamknij", "Blisko", "Stałe poziomy potworów",
                   " Sezon %d: pozostało %d dzień/dni.", "{icon:bullet} Dodaj nową właściwość", "Pakiet PS4");
+    CheckLanguage("koKR", "창 및 프레임 속도", "닫기", "가깝게", "괴물 레벨 고정",
+                  " 시즌 %d은(는) %d일 후 종료됩니다.", "{icon:bullet} 새 속성 추가", "PS4 팩");
 
     CheckLeave("enGB", "leave");
     CheckLeave("ruRU", "Оставлять");
@@ -186,6 +191,7 @@ int main()
     CheckLeave("itIT", "Lascia");
     CheckLeave("ptBR", "Deixar");
     CheckLeave("plPL", "Zostaw");
+    CheckLeave("koKR", "그대로 두기");
 
     g_language = "jaJP";
     Check(strcmp(D3UiLocalize("Mods"), "Mods") == 0, "Other language falls back to English");
@@ -197,6 +203,7 @@ int main()
     CheckTable("itIT", sgarCheckIt, sizeof(sgarCheckIt) / sizeof(sgarCheckIt[0]), "Italian table");
     CheckTable("ptBR", sgarCheckPt, sizeof(sgarCheckPt) / sizeof(sgarCheckPt[0]), "Portuguese table");
     CheckTable("plPL", sgarCheckPl, sizeof(sgarCheckPl) / sizeof(sgarCheckPl[0]), "Polish table");
+    CheckTable("koKR", sgarCheckKo, sizeof(sgarCheckKo) / sizeof(sgarCheckKo[0]), "Korean table");
     CheckTableKeys(sgarCheckDe, sizeof(sgarCheckDe) / sizeof(sgarCheckDe[0]),
                    sgarCheckRu, sizeof(sgarCheckRu) / sizeof(sgarCheckRu[0]), "German keys");
     CheckTableKeys(sgarCheckFr, sizeof(sgarCheckFr) / sizeof(sgarCheckFr[0]),
@@ -209,6 +216,8 @@ int main()
                    sgarCheckRu, sizeof(sgarCheckRu) / sizeof(sgarCheckRu[0]), "Portuguese keys");
     CheckTableKeys(sgarCheckPl, sizeof(sgarCheckPl) / sizeof(sgarCheckPl[0]),
                    sgarCheckRu, sizeof(sgarCheckRu) / sizeof(sgarCheckRu[0]), "Polish keys");
+    CheckTableKeys(sgarCheckKo, sizeof(sgarCheckKo) / sizeof(sgarCheckKo[0]),
+                   sgarCheckRu, sizeof(sgarCheckRu) / sizeof(sgarCheckRu[0]), "Korean keys");
 
     g_language = "enUS";
     Check(D3UiTitleCaseEnabled() == 1, "English (US) title case");
@@ -230,6 +239,8 @@ int main()
     Check(D3UiTitleCaseEnabled() == 0, "Portuguese keeps its own capitals");
     g_language = "plPL";
     Check(D3UiTitleCaseEnabled() == 0, "Polish keeps its own capitals");
+    g_language = "koKR";
+    Check(D3UiTitleCaseEnabled() == 0, "Korean keeps its own capitals");
     g_language = "jaJP";
     Check(D3UiTitleCaseEnabled() == 0, "Unsupported language keeps its own capitals");
 

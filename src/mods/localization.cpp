@@ -55,6 +55,9 @@ static const UiPair sgarItalian[] = {
 static const UiPair sgarPortuguese[] = {
 #include "localization_pt.inc"
 };
+static const UiPair sgarKorean[] = {
+#include "localization_ko.inc"
+};
 #undef D3UI
 
 // Setting-specific value labels whose shared English word translates differently.
@@ -79,6 +82,9 @@ static const UiValuePair sgarItalianValues[] = {
 static const UiValuePair sgarPortugueseValues[] = {
     {"map_overlay_zoom", "Close", "Perto"},
 };
+static const UiValuePair sgarKoreanValues[] = {
+    {"map_overlay_zoom", "Close", "가깝게"},
+};
 
 #define D3UI_LANG(Prefix, Table, Values) {Prefix, Table, sizeof(Table) / sizeof(Table[0]), Values, sizeof(Values) / sizeof(Values[0])}
 #define D3UI_LANG_EN { "en", nullptr, 0, nullptr, 0 }
@@ -91,6 +97,7 @@ const UiLanguage sgarLanguages[] = {
     D3UI_LANG("es", sgarSpanish, sgarSpanishValues),
     D3UI_LANG("it", sgarItalian, sgarItalianValues),
     D3UI_LANG("pt", sgarPortuguese, sgarPortugueseValues),
+    D3UI_LANG("ko", sgarKorean, sgarKoreanValues),
 };
 #undef D3UI_LANG
 #undef D3UI_LANG_EN
