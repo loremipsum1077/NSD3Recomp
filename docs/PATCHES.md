@@ -1,3 +1,13 @@
+---
+id: nsd3recomp-patches
+type: module-design
+status: draft
+title: 'Patching the game: every change to the decomp is a build-time patch'
+parent: nsd3recomp-architecture
+references: [nsd3recomp-mods, nsd3recomp-build]
+tags: [patches, mods]
+---
+
 # Patching the game
 
 The decomp stays identical to the original game. Every change we make to its source is a

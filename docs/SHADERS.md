@@ -1,3 +1,14 @@
+---
+id: nsd3recomp-shaders
+type: module-design
+status: draft
+title: 'Shaders: Switch GPU machine code, translated once per copy'
+parent: nsd3recomp-architecture
+depends-on: [nsd3recomp-gfx]
+references: [nsd3recomp-tools]
+tags: [shaders, gm107, translator]
+---
+
 # Shaders: what the game data contains
 
 Investigated 2026-11-22 by running the game with the do-nothing graphics driver

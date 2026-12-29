@@ -1,3 +1,13 @@
+---
+id: nsd3recomp-architecture
+type: architecture-design
+status: draft
+title: "Architecture: a source port with a console layer underneath"
+parent: nsd3recomp-goal
+references: [nsd3recomp-shaders, nsd3recomp-patches, nsd3recomp-mods, nsd3recomp-build]
+tags: [architecture, layers]
+---
+
 # Architecture
 
 ## Approach
@@ -46,7 +56,7 @@ anything, so only what exists is in the repository.
 | `src/replace/` | Gap-fillers for things the decomp lacks; each goes away when the decomp has the real thing | 2 |
 | `config/` | Lists that drive the tools (names only, no content) | 2 |
 | `tools/` | Progress meters, game-data verification | all |
-| `tests/` | Tests of the platform layer | 2 onward |
+| `tests/` | Tests of the platform layer | 2 onward. Not created: platform-layer regressions run today as source-only tool tests (`.github/workflows/tool-tests.yml`) and the probe targets under `tools/`. |
 
 ## What the game uses from the SDK
 
@@ -88,9 +98,12 @@ hold up:
 - B leaves every game file untouched, which is the rule for the whole port; A would
   mean rewriting six of the game's files against its internal interfaces.
 
-The implementation is `src/gfx/metal/nvn_metal.mm`. Anything it does not define
-falls back to the do-nothing driver in `src/gfx/null/`, which is also what runs
-with `D3_HEADLESS=1`.
+Each backend implements the same NVN entry points and is picked at configure time:
+`src/gfx/metal/` for macOS and iOS, `src/gfx/vulkan/` for Windows, Linux and the Steam Deck
+(plus MoltenVK on a Mac when `D3_MAC_VULKAN=ON`), `src/gfx/headless/` when no Vulkan headers
+are present or for a headless host build. Anything a backend does not define falls back to the
+do-nothing driver in `src/gfx/null/`, which is also what runs with `D3_HEADLESS=1`. Boundaries
+and the choice between them: `nsd3recomp-gfx`.
 
 **Shaders have no source in the data**, only machine code for the Switch's GPU
 and a reflection table of names. They have to be translated; see
