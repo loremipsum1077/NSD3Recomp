@@ -22,7 +22,7 @@ from the build's option defaults; the menu changes them from there.
 Implementation splits in two, and the split is the boundary:
 
 - **`src/mods/`** — new code: features with no equivalent in the original (hideout and its zone
-  builder, challenge rift recorder, camera modes, filters, AI heroes, classless play, language packs,
+  builder, challenge rift recorder, camera modes, filters, AI heroes, classless play, dual class, language packs,
   controller prompts, enchanting reworks, events, loot filters).
 - **`patches/`** — edits to a *copy* of a decomp file at build time, for behaviour that has to happen
   inside an existing game function. `docs/PATCHES.md` (`nsd3recomp-patches`) owns the kinds and the
@@ -51,3 +51,25 @@ Implementation splits in two, and the split is the boundary:
 - Some mods are **on by default** because the port would otherwise look like a downscaled console build
   (higher resolution and picture defaults, exit-game, name entry, the online server menu); a default is
   a build-time option (`-DD3_MOD_<NAME>=OFF`) rather than a player-visible switch they must remember.
+- A mod that gives a hero **extra skills rides the game's own lookups** rather than building a skill
+  system: the skill kit's entry lookups, the cost table and the Skills menu are patched once for
+  classless play and a later skill mod joins that family (`patches/X/Common/Definitions/SkillKitDefinition.cpp.patch`,
+  `patches/X/Client/UserInterface/Console/UISkillsConsole.cpp.patch`, `patches/X/Server/Powers/Powers.cpp.patch`).
+  Dual class does this for one hero's chosen second class, and the two mods can both be on: for a hero
+  with a pairing, its own pairing answers before the classless answer.
+- Extra skills come with **no extra resource**. A second class's costs are scaled into the hero's own
+  resource pool, capped so no scaled cost exceeds three quarters of that pool, and its generators do not
+  refill it: the hero's own resource economy is what a pairing plays against.
+- A pairing brings **no extra passive slot**. The game's four passive slots hold both classes' passives,
+  and the mod reads the hero's equipped slots to know which passive the player chose — the equipped one
+  *is* the pick, so the game's own trait switch (`CMSG_TRY_ASSIGN_TRAITS`) stays the only way to equip
+  one, and the mod only puts back a passive the game's own save left out.
+- **A mod's per-hero choice is a sidecar file next to the save, not new save bytes.** Dual class stores
+  its picks in `<save>/dual_class.txt` keyed by the 64-bit hero id (`src/mods/dual_class_save.h`), which is
+  the same id the hero select and profile screens carry (`digest().hero_id().id_low()`) and not the save
+  file's name. The game's hero bytes stay vanilla, so an unmodded game reads the same save (see the
+  boundary rule on saved data above).
+- Where a mod names something to the player it uses **the game's own wording**: the pairing is shown with
+  `PlayerGetClassUIName` on the main menu's game row, the hero select list and the hero profile card, and
+  a second class's passive is tagged with its class name on the passive page. No invented labels, no new
+  windows, and nothing that would need a translation the game does not already have.

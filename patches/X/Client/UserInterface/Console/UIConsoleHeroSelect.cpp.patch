@@ -1,0 +1,26 @@
+# Dual class (setting dual_class; Mods: Experimental): a hero that has chosen a second class shows it
+# on the hero select list, next to its own class, so the pairing is visible before the hero is started.
+# The hero's own class stays first and the pairing's name is the game's own class label. With the
+# setting off, or for a hero with no pairing, this line is the game's own.
+# The mod's own declaration, at file scope: inside UIHeroSelect::Console a declaration would land in
+# that namespace and the link would look for the wrong name.
+@@ patch mod
+@@ find
+CRefString CPlayerGetLevelString(const int32 nLevel, const int32 nAltLevel); CRefString DisplayActName(int32 eAct); PlayerClass PlayerClassFromGBID(const GBID gbid); CRefString PlayerGetClassUIName(const PlayerClass ePlayerClass, const BOOL fIsMale);  // X/Client/CPlayer.h, X/Common/Act.h, X/Common/Player.h
+@@ replace
+CRefString CPlayerGetLevelString(const int32 nLevel, const int32 nAltLevel); CRefString DisplayActName(int32 eAct); PlayerClass PlayerClassFromGBID(const GBID gbid); CRefString PlayerGetClassUIName(const PlayerClass ePlayerClass, const BOOL fIsMale);  // X/Client/CPlayer.h, X/Common/Act.h, X/Common/Player.h
+int D3ModDualClassPairingShown(uint64_t uHeroId, int nSite);  // src/mods/dual_class.cpp
+@@ end
+
+@@ patch mod
+@@ find
+    CRefString sName = LocalizedSprintf(StringListFetch("ConsoleHeroSelect:HeroLevelInfo").str(), CPlayerGetLevelString(nLevel, nAltLevel).str(), PlayerGetClassUIName(eClass, !bIsFemale).str(), NULL);
+@@ replace
+    CRefString sName = LocalizedSprintf(StringListFetch("ConsoleHeroSelect:HeroLevelInfo").str(), CPlayerGetLevelString(nLevel, nAltLevel).str(), PlayerGetClassUIName(eClass, !bIsFemale).str(), NULL);
+    const int nD3Pair = ::D3ModDualClassPairingShown((uint64_t)tHeroInfo.uHeroId, 1);  // 1: the hero select list
+    if (nD3Pair >= 0) {
+        CRefString sD3Both;
+        sD3Both.Format("%s + %s", PlayerGetClassUIName(eClass, !bIsFemale).str(), PlayerGetClassUIName((PlayerClass)nD3Pair, TRUE).str());
+        sName = LocalizedSprintf(StringListFetch("ConsoleHeroSelect:HeroLevelInfo").str(), CPlayerGetLevelString(nLevel, nAltLevel).str(), sD3Both.str(), NULL);
+    }
+@@ end

@@ -1546,6 +1546,7 @@ void D3ModCheatCodesUpdate();  // src/mods/cheat_codes.cpp
 void D3ModUnlocksUpdate();     // src/mods/unlocks.cpp
 void D3ModFollowersUpdate();   // src/mods/followers.cpp
 void D3ModClasslessUpdate();   // src/mods/classless.cpp
+void D3ModDualClassUpdate();   // src/mods/dual_class.cpp
 
 void D3ModAutoSalvageUpdate();  // src/mods/salvage.cpp
 void D3ModAiHeroesServerUpdate();  // src/mods/ai_heroes.cpp
@@ -1574,6 +1575,7 @@ void D3ModCheatsUpdate()
     D3ModUnlocksUpdate();
     D3ModFollowersUpdate();
     D3ModClasslessUpdate();
+    D3ModDualClassUpdate();
     D3ModScriptsUpdate();
     D3ModStatsUpdate();
     static bool listed;

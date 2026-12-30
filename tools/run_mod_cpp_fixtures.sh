@@ -67,6 +67,10 @@ printf 'Testing game socket numbers\n'
 "$cxx" -std=c++17 -I src tools/test_socket_ids.cpp -o "$out/sockets"
 "$out/sockets"
 
+printf 'Testing dual class pairings\n'
+"$cxx" -std=c++17 -I src tools/test_dual_class.cpp -o "$out/dualclass"
+"$out/dualclass"
+
 # LAN and online play's messages, on loopback only. Linux alone: the test needs 127.0.0.2 to
 # 127.0.0.4, which macOS does not have unless they are added by hand.
 if [ "$(uname)" = Linux ]

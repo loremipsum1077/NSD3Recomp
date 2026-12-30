@@ -1296,6 +1296,14 @@ list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/classless.cpp")
 # Kind: mod.
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/ai_heroes.cpp")
 
+# Dual class (always built; setting dual_class, Mods: Experimental). A hero keeps its own class and
+# plays one chosen second class's actives and one of its passives; the pairing is stored per hero in
+# <save>/dual_class.txt (src/mods/dual_class_save.h) and read at the join (X/Server/SHero.cpp.patch).
+# Its kit, cost, passive and menu patches join the Classless family in patches/; the pairing's name on
+# the hero select list is patches/X/Client/UserInterface/Console/UIConsoleHeroSelect.cpp.patch.
+# Kind: mod.
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/dual_class.cpp")
+
 # Autonomous closed-loop playtest bot (D3_PLAYTEST; issue #574). Off by default, no Mods menu
 # entry. Its hook is in patches/X/Client/Input/InputNX64.cpp.patch.
 # Kind: mod.

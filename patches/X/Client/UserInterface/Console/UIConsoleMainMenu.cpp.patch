@@ -1,0 +1,57 @@
+# Dual class (setting dual_class; Mods: Experimental): the main menu's game row names the hero's
+# second class, so the pairing is visible before you start the game. With the setting off, or for a
+# hero with no pairing, the row reads exactly as the game's own. The row keeps the game's own wording
+# and only gains the pairing in brackets; the row's action is untouched.
+@@ patch mod
+@@ find
+namespace Console { namespace UIOnlineActions { void LocalPlayerJoin(int32 nControllerIndex, BOOL bFromInvite); } }  // OnlineActions.cpp
+@@ replace
+namespace Console { namespace UIOnlineActions { void LocalPlayerJoin(int32 nControllerIndex, BOOL bFromInvite); } }  // OnlineActions.cpp
+CRefString PlayerGetClassUIName(const PlayerClass ePlayerClass, const BOOL fIsMale);  // X/Common/Player.h:826
+int D3ModDualClassPairingShown(uint64_t uHeroId, int nSite);  // src/mods/dual_class.cpp
+@@ end
+
+@@ patch mod
+@@ find
+CRefString GetOptionFromIndex(int32 nOption)
+{
+@@ replace
+// The pairing suffix for a game row: the primary profile's hero, its second class in brackets.
+static CRefString D3ModMainMenuPairLabel(CRefString sLabel)
+{
+    const int32 nD3Idx = ::Console::GamerProfile::GetPrimaryProfileUserIndex();
+    if (nD3Idx < 0 || !::Console::GamerProfile::IsHeroLoaded(nD3Idx)) return sLabel;
+    const uint64 uD3HeroId = (uint64_t)::Console::GamerProfile::GetHero(nD3Idx).digest().hero_id().id_low();
+    const int nD3Pair = ::D3ModDualClassPairingShown(uD3HeroId, 0);  // 0: the main menu row
+    if (nD3Pair < 0) return sLabel;
+    CRefString sD3Both;
+    sD3Both.Format("%s (%s)", sLabel.str(), PlayerGetClassUIName((PlayerClass)nD3Pair, TRUE).str());
+    return sD3Both;
+}
+
+CRefString GetOptionFromIndex(int32 nOption)
+{
+@@ end
+
+@@ patch mod
+@@ find
+        else if (::Console::Online::PartyIsHost())
+        {
+            if (IsAtStartOfGame())
+                return StringListFetch("Console:StartNewGame");
+            else
+                return StringListFetch("Console:ContinueGame");
+        }
+        else if (::Console::Online::PartyCanStartGame())
+            return StringListFetch("Console:EnterGame");
+@@ replace
+        else if (::Console::Online::PartyIsHost())
+        {
+            if (IsAtStartOfGame())
+                return D3ModMainMenuPairLabel(StringListFetch("Console:StartNewGame"));
+            else
+                return D3ModMainMenuPairLabel(StringListFetch("Console:ContinueGame"));
+        }
+        else if (::Console::Online::PartyCanStartGame())
+            return D3ModMainMenuPairLabel(StringListFetch("Console:EnterGame"));
+@@ end

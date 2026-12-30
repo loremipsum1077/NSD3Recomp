@@ -24,8 +24,10 @@ bool D3ModPcSlotLabel(int32 nSlot, const Player * ptPlayer, CRefString & sLabel)
 # Classless hero (setting classless; issue #299; src/mods/classless.cpp). The menu's "elective"
 # paging (left/right past a category's last skill opens the next category) is always on, and goes
 # on past the sixth category into the next class's first, round all seven classes; the header
-# names the class. Every elective check here is "(GetSkillElectiveMode() || GameIsWeeklyChallenge())",
-# so the macro adds the setting to each.
+# names the class. Dual class (setting dual_class; src/mods/dual_class.cpp) uses the same paging for
+# two pages only: the hero's own class and the class that hero chose as its second. Every elective
+# check here is "(GetSkillElectiveMode() || GameIsWeeklyChallenge())", so the macro adds the settings
+# to each.
 @@ patch mod
 @@ find
 }  // namespace Prefs
@@ -34,20 +36,53 @@ bool D3ModPcSlotLabel(int32 nSlot, const Player * ptPlayer, CRefString & sLabel)
 int D3ModClasslessOn();                                   // src/mods/classless.cpp
 int D3ModClasslessPowerClass(int snoPower);
 int D3ModClasslessClassKit(int nClass);
-int D3ModClasslessViewClass(int nHeroClass);
-int D3ModClasslessStepClass(int nHeroClass, int nStep);
-void D3ModClasslessViewPower(int snoPower, int nHeroClass);
+int D3ModClasslessViewClass(int nHeroClass, int nPairClass, int nBrowseAll);
+int D3ModClasslessStepClass(int nHeroClass, int nStep, int nPairClass, int nBrowseAll);
+void D3ModClasslessViewPower(int snoPower, int nHeroClass, int nPairClass, int nBrowseAll);
+int D3ModDualClassOn();                                    // src/mods/dual_class.cpp
+int D3ModDualClassPairingFor(uint64_t uHeroId);
+int D3ModDualClassPairingForACD(ACDID idACD);
+void D3ModDualClassTraitPageReport(int nOwnClass, int nPairClass, int nOwn, int nAll);
+int D3ModDualClassHasTrait(int snoPower, int nPairClass);
+int D3ModDualClassBrowseAll(uint64_t uHeroId);
+int D3ModDualClassBrowseAllACD(ACDID idACD);
+int D3ModDualClassPickHint(uint64_t uHeroId, int * pnClass);
+int D3ModDualClassSkillPress(uint64_t uHeroId, int nHeroClass, int nViewedClass, int bDown, uint64_t uNowMs);
 namespace UISkills {
 int32 GetSkillCategoryForSlot(int32 nSlot, const PlayerClass ePlayerClass);  // UISkillsCommon.cpp
 }  // namespace UISkills
-#define GetSkillElectiveMode() GetSkillElectiveMode() || D3ModClasslessOn()
+#define GetSkillElectiveMode() GetSkillElectiveMode() || D3ModClasslessOn() || D3ModDualClassOn()
+@@ end
+
+# Dual class picking (src/mods/dual_class.cpp): the class page you are looking at is the pick. L1 has no
+# handler of its own on this screen - it has Button1-4, L2/R2, the D-pad and the left stick - so the
+# screen's own update reads the shoulder (BUTTON_LEFT_SHOULDER), and a change makes the screen read its
+# lists again.
+@@ patch mod
+@@ find
+void PlayerSkillsGlobals::OnUpdate()  // line 868
+{
+    UpdateTouchInput();
+@@ replace
+void PlayerSkillsGlobals::OnUpdate()  // line 868
+{
+    if (D3ModDualClassOn()) {
+        const int nD3Viewed = D3ModClasslessViewClass((int)PlayerGetPlayerClass(ptPlayer),
+                D3ModDualClassPairingFor((uint64_t)ptPlayer->uHeroId), D3ModDualClassBrowseAll((uint64_t)ptPlayer->uHeroId));
+        if (D3ModDualClassSkillPress((uint64_t)ptPlayer->uHeroId, (int)PlayerGetPlayerClass(ptPlayer), nD3Viewed,
+                ::Console::ControllerUtils::IsButtonDown(ptPlayer->nControllerIndex, 4), 0)) {
+            RefreshSkillsList();
+            RefreshTraitsList();
+        }
+    }
+    UpdateTouchInput();
 @@ end
 
 @@ patch mod
 @@ find
         m_nCurrentlyViewedSkillSlot = (m_nCurrentlyViewedSkillSlot + 1) % 6;
 @@ replace
-        if (m_nCurrentlyViewedSkillSlot == 5 && D3ModClasslessStepClass((int)PlayerGetPlayerClass(ptPlayer), 1))
+        if (m_nCurrentlyViewedSkillSlot == 5 && D3ModClasslessStepClass((int)PlayerGetPlayerClass(ptPlayer), 1, D3ModDualClassPairingFor((uint64_t)ptPlayer->uHeroId), D3ModDualClassBrowseAll((uint64_t)ptPlayer->uHeroId)))
             RefreshSkillsList();
         m_nCurrentlyViewedSkillSlot = (m_nCurrentlyViewedSkillSlot + 1) % 6;
 @@ end
@@ -56,7 +91,7 @@ int32 GetSkillCategoryForSlot(int32 nSlot, const PlayerClass ePlayerClass);  // 
 @@ find
         m_nCurrentlyViewedSkillSlot = (m_nCurrentlyViewedSkillSlot - 1 < 0) ? 5 : m_nCurrentlyViewedSkillSlot - 1;
 @@ replace
-        if (m_nCurrentlyViewedSkillSlot == 0 && D3ModClasslessStepClass((int)PlayerGetPlayerClass(ptPlayer), -1))
+        if (m_nCurrentlyViewedSkillSlot == 0 && D3ModClasslessStepClass((int)PlayerGetPlayerClass(ptPlayer), -1, D3ModDualClassPairingFor((uint64_t)ptPlayer->uHeroId), D3ModDualClassBrowseAll((uint64_t)ptPlayer->uHeroId)))
             RefreshSkillsList();
         m_nCurrentlyViewedSkillSlot = (m_nCurrentlyViewedSkillSlot - 1 < 0) ? 5 : m_nCurrentlyViewedSkillSlot - 1;
 @@ end
@@ -66,7 +101,7 @@ int32 GetSkillCategoryForSlot(int32 nSlot, const PlayerClass ePlayerClass);  // 
                 RefreshSkillsList();
                 m_nCurrentlyViewedSkillSlot = SlotFromIcon(idIcon);
 @@ replace
-                D3ModClasslessViewPower((int)GetSkillForSlot(*ptPlayer, SlotFromIcon(idIcon)), (int)PlayerGetPlayerClass(ptPlayer));
+                D3ModClasslessViewPower((int)GetSkillForSlot(*ptPlayer, SlotFromIcon(idIcon)), (int)PlayerGetPlayerClass(ptPlayer), D3ModDualClassPairingFor((uint64_t)ptPlayer->uHeroId), D3ModDualClassBrowseAll((uint64_t)ptPlayer->uHeroId));
                 RefreshSkillsList();
                 m_nCurrentlyViewedSkillSlot = SlotFromIcon(idIcon);
 @@ end
@@ -76,7 +111,7 @@ int32 GetSkillCategoryForSlot(int32 nSlot, const PlayerClass ePlayerClass);  // 
     const SkillCategory eCategory = UISkills::GetSkillCategoryForSlot(nSlot, ptPlayer->idPlayerACD);
     ShowCategoryName(UITXT_SKILLS_CONSOLE_HEADER, nSlot, eCategory);
 @@ replace
-    const int nD3Class = D3ModClasslessViewClass((int)PlayerGetPlayerClass(ptPlayer));
+    const int nD3Class = D3ModClasslessViewClass((int)PlayerGetPlayerClass(ptPlayer), D3ModDualClassPairingFor((uint64_t)ptPlayer->uHeroId), D3ModDualClassBrowseAll((uint64_t)ptPlayer->uHeroId));
     const SkillCategory eCategory = UISkills::GetSkillCategoryForSlot(nSlot, (PlayerClass)nD3Class);
     ShowCategoryName(UITXT_SKILLS_CONSOLE_HEADER, nSlot, eCategory);
     if (D3ModClasslessOn() && SlotIsSkill(nSlot) && eCategory != -1) {
@@ -84,6 +119,32 @@ int32 GetSkillCategoryForSlot(int32 nSlot, const PlayerClass ePlayerClass);  // 
         sD3Title.Format("%s: %s", PlayerGetClassUIName((PlayerClass)nD3Class, TRUE).str(),
                         StringListFetch(GlobalSNOGet(GLOBALSNO_STRINGLIST_SKILLS_UI), UISkills::GetSkillCategoryLabel(eCategory)).str());
         UI_GetTextFromID(UITXT_SKILLS_CONSOLE_HEADER).SetText(sD3Title.str(), FALSE);
+    }
+    // Dual class says what the pairing is, or what the pick waiting on this page would give, on the same
+    // header line the game already uses. The class names are the game's own wording.
+    if (D3ModDualClassOn() && SlotIsSkill(nSlot) && eCategory != -1) {
+        int nD3Armed = -1;
+        const int nD3Hint = D3ModDualClassPickHint((uint64_t)ptPlayer->uHeroId, &nD3Armed);
+        const int nD3Pair = D3ModDualClassPairingFor((uint64_t)ptPlayer->uHeroId);
+        const char * szD3Category = StringListFetch(GlobalSNOGet(GLOBALSNO_STRINGLIST_SKILLS_UI),
+                                                    UISkills::GetSkillCategoryLabel(eCategory)).str();
+        CRefString sD3Pick;
+        if (nD3Hint == 3 && nD3Armed >= 0) {
+            sD3Pick.Format("%s: %s  \xc2\xb7  press L1 again to make %s your second class",
+                           PlayerGetClassUIName((PlayerClass)nD3Class, TRUE).str(), szD3Category,
+                           PlayerGetClassUIName((PlayerClass)nD3Armed, TRUE).str());
+        } else if (nD3Hint == 2) {
+            sD3Pick.Format("%s: %s  \xc2\xb7  picking a second class: page to one and press L1",
+                           PlayerGetClassUIName((PlayerClass)nD3Class, TRUE).str(), szD3Category);
+        } else if (nD3Pair >= 0) {
+            sD3Pick.Format("%s: %s  \xc2\xb7  second class: %s, press L1 to change",
+                           PlayerGetClassUIName((PlayerClass)nD3Class, TRUE).str(), szD3Category,
+                           PlayerGetClassUIName((PlayerClass)nD3Pair, TRUE).str());
+        } else {
+            sD3Pick.Format("%s: %s  \xc2\xb7  press L1 to pick a second class",
+                           PlayerGetClassUIName((PlayerClass)nD3Class, TRUE).str(), szD3Category);
+        }
+        UI_GetTextFromID(UITXT_SKILLS_CONSOLE_HEADER).SetText(sD3Pick.str(), FALSE);
     }
 @@ end
 
@@ -96,7 +157,7 @@ void GetSkillListForSlot(const SkillKitDefinition * pdefSkillKit, const ACDID id
 {
     {
         const int nD3Hero = (int)PlayerGetPlayerClass(idPlayer);
-        const int nD3Class = D3ModClasslessViewClass(nD3Hero);
+        const int nD3Class = D3ModClasslessViewClass(nD3Hero, D3ModDualClassPairingForACD(idPlayer), D3ModDualClassBrowseAllACD(idPlayer));
         if (nD3Class != nD3Hero && nSlot >= 0 && nSlot < 6) {
             ScopedSkillKitDefinitionLockR pdefD3Kit((SNO)D3ModClasslessClassKit(nD3Class));
             if (pdefD3Kit) {
@@ -114,7 +175,71 @@ void GetSkillListForSlot(const SkillKitDefinition * pdefSkillKit, const ACDID id
 @@ replace
     if (sGetSkillListEntry(snoPower, PlayerGetPlayerClass(&tACDPlayer), bIsTrait, tSkillListEntry))
         return TRUE;
-    const int nD3Class = bIsTrait ? -1 : D3ModClasslessPowerClass((int)snoPower);
+    // Classless pages whole classes, but its skill menu never offers another class's passives, so a
+    // passive stays its own class's. Dual class puts the second class's passives in the hero's passive
+    // page, so for a dual-class hero the pairing answers for a passive its own kit lacks.
+    const int nD3Class = bIsTrait ? (D3ModClasslessOn() ? -1 : D3ModDualClassPairingForACD(tACDPlayer.id))
+                                  : D3ModClasslessPowerClass((int)snoPower);
     return nD3Class >= 0 && nD3Class != (int)PlayerGetPlayerClass(&tACDPlayer) &&
            sGetSkillListEntry(snoPower, (PlayerClass)nD3Class, bIsTrait, tSkillListEntry);
+@@ end
+
+# The passive page (dual class): the hero's second class's passives join the list, and the hero equips
+# one of them in its own four passive slots - the same slots it uses for its own. The game's own cap on
+# the page (20 entries) holds, so what fits is the earliest unlocks of both classes, sorted as the game
+# sorts them. The pick itself is the game's own trait switch (CMSG_TRY_ASSIGN_TRAITS), which the server
+# accepts because the second class's trait entry now answers there.
+@@ patch mod
+@@ find
+    ScopedSkillKitDefinitionLockR pdefSkillKit(ptACDPlayer->GetSkillKit());
+    GetTraitList(pdefSkillKit, PlayerGetPlayerClass(ptPlayer), m_tTraits);
+}
+@@ replace
+    ScopedSkillKitDefinitionLockR pdefSkillKit(ptACDPlayer->GetSkillKit());
+    GetTraitList(pdefSkillKit, PlayerGetPlayerClass(ptPlayer), m_tTraits);
+    const int nD3Pair = D3ModDualClassPairingFor((uint64_t)ptPlayer->uHeroId);
+    if (nD3Pair >= 0 && nD3Pair != (int)PlayerGetPlayerClass(ptPlayer)) {
+        const int32 nD3Own = m_tTraits.size();
+        ScopedSkillKitDefinitionLockR pdefD3Kit((SNO)D3ModClasslessClassKit(nD3Pair));
+        if (pdefD3Kit) {
+            SkillList tD3Traits;
+            GetTraitList(pdefD3Kit, (PlayerClass)nD3Pair, tD3Traits);
+            for (int32 i = 0; i < tD3Traits.size() && m_tTraits.size() < 20; i++) {
+                if (GetIndexOfTrait(tD3Traits[i].snoPower) >= 0) {
+                    continue;  // the hero's own class lists this passive too
+                }
+                SkillListEntry tD3Entry = tD3Traits[i];
+                tD3Entry.nIndex = m_tTraits.size();
+                m_tTraits.push_back(tD3Entry);
+            }
+            blzext::vector_sort(m_tTraits, SortSkills);
+            for (int32 i = 0; i < m_tTraits.size(); i++) {
+                m_tTraits[i].nIndex = i;
+            }
+            D3ModDualClassTraitPageReport((int)PlayerGetPlayerClass(ptPlayer), nD3Pair, nD3Own, (int)m_tTraits.size());
+        }
+    }
+}
+@@ end
+
+# The passive page names the pairing's passives with their own class (dual class). The four passive
+# slots hold both classes' passives, so the game's passive page mixes them; the icon keeps its own
+# class's look and the name line says where the passive comes from.
+@@ patch mod
+@@ find
+    if (m_eSelectionMode == TRAIT_SELECTION_MODE) {
+        Set_Text_Color(sPowerName, 0);
+    }
+    UI_GetTextFromID(UITXT_SKILLS_CONSOLE_PASSIVE_SKILLS_NAME).SetText(sPowerName.str(), FALSE);
+@@ replace
+    if (m_eSelectionMode == TRAIT_SELECTION_MODE) {
+        Set_Text_Color(sPowerName, 0);
+    }
+    UI_GetTextFromID(UITXT_SKILLS_CONSOLE_PASSIVE_SKILLS_NAME).SetText(sPowerName.str(), FALSE);
+    const int nD3Pair = D3ModDualClassPairingForACD(ptPlayer->idPlayerACD);
+    if (nD3Pair >= 0 && snoPower != -1 && D3ModDualClassHasTrait((int)snoPower, nD3Pair)) {
+        CRefString sD3TagName;
+        sD3TagName.Format("%s (%s)", sPowerName.str(), PlayerGetClassUIName((PlayerClass)nD3Pair, TRUE).str());
+        UI_GetTextFromID(UITXT_SKILLS_CONSOLE_PASSIVE_SKILLS_NAME).SetText(sD3TagName.str(), FALSE);
+    }
 @@ end

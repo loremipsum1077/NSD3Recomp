@@ -77,3 +77,14 @@ D3ModEditionCosmeticsOnJoin(tPlayer); void D3ModUnlocksOnJoin(Player &); D3ModUn
     }
     }
 @@ end
+
+# Dual class (always built; src/mods/dual_class.cpp; Mods: Experimental). Each hero's own second
+# class and passive are stored beside the saves in dual_class.txt (src/mods/dual_class_save.h).
+# Reading them at the join is what lets the kit lookup (X/Common/Definitions/SkillKitDefinition.cpp)
+# and the skill menu know the pairing before the hero's first skill is asked for.
+@@ patch mod
+@@ find
+D3ModUnlocksOnJoin(tPlayer); }
+@@ replace
+D3ModUnlocksOnJoin(tPlayer); void D3ModDualClassOnJoin(Player &); D3ModDualClassOnJoin(tPlayer); }
+@@ end

@@ -4,6 +4,9 @@
 # lacks a skill answers with another class's entry for it, so a hero can train another class's
 # skills, with their unlock and rune levels, and keeps them when it loads. Hirelings' kits and
 # the setting off answer as the game does.
+# Dual class (setting dual_class; src/mods/dual_class.cpp) does the same for one passive of the
+# second class that hero chose: its trait entry answers from that class, which is what lets the
+# server train it and the game keep it when the hero loads.
 @@ patch mod
 @@ find
 // line 193
@@ -11,6 +14,7 @@ const ActiveSkillEntry * SkillKitGetMatchingActiveSkillEntry(const SNO snoSkillK
 @@ replace
 // line 193
 const ActiveSkillEntry * D3ModClasslessActiveEntry(SNO snoSkillKit, SNO snoPower);  // src/mods/classless.cpp
+const TraitEntry * D3ModClasslessTraitEntry(SNO snoSkillKit, SNO snoPower);  // src/mods/classless.cpp
 const ActiveSkillEntry * SkillKitGetMatchingActiveSkillEntry(const SNO snoSkillKit, const SNO snoPower) {
 @@ end
 
@@ -29,4 +33,28 @@ const ActiveSkillEntry * SkillKitGetMatchingActiveSkillEntry(const SNO snoSkillK
     }
 
     return D3ModClasslessActiveEntry(snoSkillKit, snoPower);
+@@ end
+
+@@ patch mod
+@@ find
+const TraitEntry * SkillKitGetMatchingTraitEntry(const SNO snoSkillKit, const SNO snoPower) {
+@@ replace
+const TraitEntry * SkillKitGetMatchingTraitEntry(const SNO snoSkillKit, const SNO snoPower) {
+@@ end
+
+@@ patch mod
+@@ find
+        const TraitEntry & tEntry = pdefSkillKit->arTraitEntries[i];
+        if (tEntry.snoPower == snoPower)
+            return &tEntry;
+    }
+
+    return NULL;
+@@ replace
+        const TraitEntry & tEntry = pdefSkillKit->arTraitEntries[i];
+        if (tEntry.snoPower == snoPower)
+            return &tEntry;
+    }
+
+    return D3ModClasslessTraitEntry(snoSkillKit, snoPower);
 @@ end

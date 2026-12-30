@@ -22,7 +22,9 @@
 //   Fury) through the game's own per-skill cost override, so the hero's resource pays and the
 //   "Not enough" checks agree (D3ModClasslessUpdate). Skills that generate another class's
 //   resource don't fill the hero's.
-// - Passives stay the hero's own class's for now.
+// - Passives: Classless leaves them the hero's own class's. Dual class makes a hero's kit answer with
+//   its second class's trait entry too (D3ModClasslessTraitEntry), so the game will train and keep one
+//   of those passives, and grants it (src/mods/dual_class.cpp).
 //
 // classless = swap (not in the menu; prototype) also gives the hero the skill's class's body
 // while it uses the skill (ActorCommonData::ChangeActor, as Mirror Image's clones use), so the
@@ -49,10 +51,17 @@
 #include <mutex>
 #include <set>
 
+// Dual class (src/mods/dual_class.cpp): with Classless off, the second class a hero chose is the
+// only other class its kit answers with.
+const ActiveSkillEntry * D3ModDualClassEntryForKit(SNO snoSkillKit, SNO snoPower);
+const TraitEntry * D3ModDualClassTraitEntryForKit(SNO snoSkillKit, SNO snoPower);
+int D3ModDualClassClassOf(uint64_t uHeroId);
+
 namespace {
 
 const int kClasses = 7;          // PLAYER_CLASS_DEMONHUNTER .. PLAYER_CLASS_NECROMANCER
 const int kShared = -2;          // a skill more than one class lists
+const int kNoScaling = -2;       // sUpdateCosts: no class's costs to scale, only take the old ones off
 const int kBackAfterMs = 1500;   // swap: back to the hero's own body after this long with no skill
 const float kMaxCostShare = 0.75f;  // a scaled cost never takes more than this of the hero's pool
 
@@ -66,6 +75,7 @@ struct Classes
     float arSecondaryBase[kClasses];
     std::map<SNO, int> mapPowerClass;   // class, or kShared
     std::map<SNO, const ActiveSkillEntry *> mapEntry;
+    std::map<SNO, int> mapKitClass;     // a hero class's kit -> that class
 };
 
 std::once_flag s_tOnce;
@@ -104,6 +114,10 @@ void sBuild()
             if (arKits[k] == SNO_NONE || arKits[k] == INVALID_SNO)
                 continue;
             t.setKits.insert(arKits[k]);
+            if (!t.mapKitClass.count(arKits[k]))
+            {
+                t.mapKitClass[arKits[k]] = c;  // hero kits belong to one class; hireling kits are not in here
+            }
             ScopedSkillKitDefinitionLockR pdefKit(arKits[k]);
             if (!pdefKit)
                 continue;
@@ -249,12 +263,14 @@ float sScaledCost(const ActorCommonData & tACD, SNO snoPower, int nOwner, int nH
     return flScaled;
 }
 
-void sUpdateCosts(Player & tPlayer, ActorCommonData & tACD, bool bOn)
+// nAllowed: a class number scales only that class's skills (Dual class's pairing), kNoScaling scales
+// none and only takes the old overrides back, anything else scales every other class (Classless).
+void sUpdateCosts(Player & tPlayer, ActorCommonData & tACD, int nAllowed)
 {
     std::set<SNO> & setSet = s_mapCostOverrides[tACD.id];
     std::set<SNO> setWanted;
     const int nHero = (int)PlayerGetPlayerClass(&tACD);
-    if (bOn && nHero >= 0 && nHero < kClasses)
+    if (nAllowed != kNoScaling && nHero >= 0 && nHero < kClasses)
     {
         for (int i = 0; i < NUM_SKILL_SLOTS; i++)
         {
@@ -264,6 +280,8 @@ void sUpdateCosts(Player & tPlayer, ActorCommonData & tACD, bool bOn)
             const int nOwner = sPowerClass(snoPower);
             if (nOwner < 0 || nOwner == nHero)
                 continue;
+            if (nAllowed >= 0 && nOwner != nAllowed)
+                continue;  // Dual class: only the paired class's skills are paid from the hero's pool
             const float flCost = sScaledCost(tACD, snoPower, nOwner, nHero);
             if (!(flCost > 0.0f))
                 continue;
@@ -292,6 +310,63 @@ int D3ModClasslessOn()
     return sOn() ? 1 : 0;
 }
 
+// What this hero would pay for another class's skill, in its own primary resource: 0 when the skill
+// costs nothing, isn't a class skill, or is the hero's own class's. Dual class reports its paired
+// class's costs with this (src/mods/dual_class.cpp).
+float D3ModClasslessCostFor(ActorCommonData & tACD, SNO snoPower)
+{
+    const int nHero = (int)PlayerGetPlayerClass(&tACD);
+    const int nOwner = sPowerClass(snoPower);
+    if (nHero < 0 || nHero >= kClasses || nOwner < 0 || nOwner == nHero)
+        return 0.0f;
+    return sScaledCost(tACD, snoPower, nOwner, nHero);
+}
+
+// A class's own primary resource pool, which is what a foreign cost is scaled by (0 when the data
+// doesn't have it).
+float D3ModClasslessResourceBase(int nClass)
+{
+    if (nClass < 0 || nClass >= kClasses)
+        return 0.0f;
+    return sClasses().arPrimaryBase[nClass];
+}
+
+// The passive skills a class's own kits list, in kit order, with the level that unlocks each. The
+// game keeps its passives as the kit's trait entries and shows the ones that aren't hidden and whose
+// power is displayed, so this asks the same of the data (the console skill menu filters the same way).
+int D3ModClasslessClassPassives(int nClass, SNO * outPowers, int * outLevels, int nMax)
+{
+    if (nClass < 0 || nClass >= kClasses || !outPowers || nMax <= 0)
+        return 0;
+    const Classes & t = sClasses();
+    std::set<SNO> setSeen;
+    int n = 0;
+    for (std::set<SNO>::const_iterator itKit = t.setKits.begin(); itKit != t.setKits.end() && n < nMax; ++itKit)
+    {
+        std::map<SNO, int>::const_iterator itClass = t.mapKitClass.find(*itKit);
+        if (itClass == t.mapKitClass.end() || itClass->second != nClass)
+            continue;
+        ScopedSkillKitDefinitionLockR pdefKit(*itKit);
+        if (!pdefKit)
+            continue;
+        const int32 nCount = pdefKit->serTraitEntries.dwSize / sizeof(TraitEntry);
+        for (int32 i = 0; i < nCount && n < nMax; i++)
+        {
+            const TraitEntry & tEntry = pdefKit->arTraitEntries[i];
+            if (tEntry.snoPower == SNO_NONE || tEntry.snoPower == INVALID_SNO || tEntry.fHide || setSeen.count(tEntry.snoPower))
+                continue;
+            if (!PowerIsDisplayed(AutoPowerDefinitionR(tEntry.snoPower)))
+                continue;
+            setSeen.insert(tEntry.snoPower);
+            outPowers[n] = tEntry.snoPower;
+            if (outLevels)
+                outLevels[n] = tEntry.nMasteryReq;
+            n++;
+        }
+    }
+    return n;
+}
+
 // The class whose skill kit lists a skill, or -1 (none, or more than one class).
 int D3ModClasslessPowerClass(int snoPower)
 {
@@ -306,12 +381,74 @@ int D3ModClasslessPowerClass(int snoPower)
 const ActiveSkillEntry * D3ModClasslessActiveEntry(SNO snoSkillKit, SNO snoPower)
 {
     if (!sOn())
-        return NULL;
+    {
+        // Classless off: only the second class this hero chose may answer (src/mods/dual_class.cpp).
+        return D3ModDualClassEntryForKit(snoSkillKit, snoPower);
+    }
     const Classes & t = sClasses();
     if (!t.setKits.count(snoSkillKit))
         return NULL;
     std::map<SNO, const ActiveSkillEntry *>::const_iterator it = t.mapEntry.find(snoPower);
     return it == t.mapEntry.end() ? NULL : it->second;
+}
+
+// The hero class that lists this skill kit, or -1 (a hireling's kit, or one the data doesn't have).
+// Not a setting choice: which class owns a kit is a fact about the data. Used by Dual class.
+int D3ModClasslessKitClass(SNO snoSkillKit)
+{
+    const Classes & t = sClasses();
+    std::map<SNO, int>::const_iterator it = t.mapKitClass.find(snoSkillKit);
+    return it == t.mapKitClass.end() ? -1 : it->second;
+}
+
+// The entry a class's own kit has for a skill, or NULL. Used by Dual class, which offers a paired
+// class's entries and nothing else.
+const ActiveSkillEntry * D3ModClasslessClassEntry(int nClass, SNO snoPower)
+{
+    if (nClass < 0 || nClass >= kClasses)
+        return NULL;
+    ScopedSkillKitDefinitionLockR pdefKit((SNO)sClasses().arKit[nClass]);
+    if (!pdefKit)
+        return NULL;
+    const int32 nCount = pdefKit->serActiveSkillEntries.dwSize / sizeof(ActiveSkillEntry);
+    for (int32 i = 0; i < nCount; i++)
+    {
+        if (pdefKit->arActiveSkillEntries[i].snoPower == snoPower)
+            return &pdefKit->arActiveSkillEntries[i];
+    }
+    return NULL;
+}
+
+// A class's own trait entry for one of its passives, or NULL. The kit's trait entries are where the
+// game keeps passives, so this is the same lookup the game does for its own class, on that class's kit.
+const TraitEntry * D3ModClasslessClassTraitEntry(int nClass, SNO snoPower)
+{
+    if (nClass < 0 || nClass >= kClasses)
+        return NULL;
+    ScopedSkillKitDefinitionLockR pdefKit((SNO)sClasses().arKit[nClass]);
+    if (!pdefKit)
+        return NULL;
+    const int32 nCount = pdefKit->serTraitEntries.dwSize / sizeof(TraitEntry);
+    for (int32 i = 0; i < nCount; i++)
+    {
+        if (pdefKit->arTraitEntries[i].snoPower == snoPower)
+            return &pdefKit->arTraitEntries[i];
+    }
+    return NULL;
+}
+
+// SkillKitGetMatchingTraitEntry found no entry for a passive in a hero class's kit: with Classless on,
+// the entry from whichever class lists it; with Classless off, only the second class a hero chose
+// answers, through D3ModDualClassTraitEntryForKit.
+const TraitEntry * D3ModClasslessTraitEntry(SNO snoSkillKit, SNO snoPower)
+{
+    if (!sOn())
+        return D3ModDualClassTraitEntryForKit(snoSkillKit, snoPower);
+    const Classes & t = sClasses();
+    if (!t.setKits.count(snoSkillKit))
+        return NULL;
+    const int nClass = sPowerClass(snoPower);
+    return nClass < 0 ? NULL : D3ModClasslessClassTraitEntry(nClass, snoPower);
 }
 
 // A class's own skill kit, for the skill menu.
@@ -322,32 +459,49 @@ int D3ModClasslessClassKit(int nClass)
     return (int)sClasses().arKit[nClass];
 }
 
-// The class the skill menu shows for a hero of nHeroClass.
-int D3ModClasslessViewClass(int nHeroClass)
+// The class the skill menu shows for a hero of nHeroClass, whose second class is nPairClass (-1 when
+// it has none). Classless pages through all seven classes; with Classless off a dual-class hero has
+// two pages only, its own class and the class it chose as second.
+int D3ModClasslessViewClass(int nHeroClass, int nPairClass, int nBrowseAll)
 {
-    if (!sOn() || s_nViewClass < 0 || s_nViewClass >= kClasses)
-        return nHeroClass;
-    return s_nViewClass;
+    if (sOn() && s_nViewClass >= 0 && s_nViewClass < kClasses)
+        return s_nViewClass;
+    // With Classless off the menu normally has two pages: the hero's own class and the one that hero
+    // chose. Dual class's picking (src/mods/dual_class.cpp) opens the whole ring while the player is
+    // looking for a second class, so a class they have not chosen yet can be looked at first.
+    if (!sOn() && s_nViewClass >= 0 && s_nViewClass < kClasses && (nBrowseAll || s_nViewClass == nPairClass))
+        return s_nViewClass;
+    return nHeroClass;
 }
 
 // The menu pages past a class's last (nStep 1) or first (-1) category: shows the next or the
 // previous class. Returns 1 when it did, so the menu reads its lists again.
-int D3ModClasslessStepClass(int nHeroClass, int nStep)
+int D3ModClasslessStepClass(int nHeroClass, int nStep, int nPairClass, int nBrowseAll)
 {
-    if (!sOn() || nHeroClass < 0 || nHeroClass >= kClasses)
+    if (nHeroClass < 0 || nHeroClass >= kClasses)
         return 0;
-    const int nNow = D3ModClasslessViewClass(nHeroClass);
-    // The hero's class comes first, then the others in the game's order.
-    int nOrder = (nNow - nHeroClass + kClasses) % kClasses;
-    nOrder = (nOrder + nStep + kClasses) % kClasses;
-    s_nViewClass = (nHeroClass + nOrder) % kClasses;
+    if (sOn() || nBrowseAll)
+    {
+        // The hero's class comes first, then the others in the game's order.
+        const int nNow = D3ModClasslessViewClass(nHeroClass, nPairClass, nBrowseAll);
+        int nOrder = (nNow - nHeroClass + kClasses) % kClasses;
+        nOrder = (nOrder + nStep + kClasses) % kClasses;
+        s_nViewClass = (nHeroClass + nOrder) % kClasses;
+        return 1;
+    }
+    if (nPairClass < 0)
+        return 0;  // dual class off, or this hero has no second class: the game's own paging
+    s_nViewClass = D3ModClasslessViewClass(nHeroClass, nPairClass, nBrowseAll) == nHeroClass ? nPairClass : nHeroClass;
     return 1;
 }
 
 // A ring slot was selected: show the class of the skill in it (the hero's own when empty).
-void D3ModClasslessViewPower(int snoPower, int nHeroClass)
+void D3ModClasslessViewPower(int snoPower, int nHeroClass, int nPairClass, int nBrowseAll)
 {
-    const int nClass = D3ModClasslessPowerClass(snoPower);
+    int nClass = D3ModClasslessPowerClass(snoPower);
+    if (nClass < 0 && !sOn() && nPairClass >= 0 && nPairClass != nHeroClass &&
+        D3ModClasslessClassEntry(nPairClass, (SNO)snoPower))
+        nClass = nPairClass;
     s_nViewClass = nClass >= 0 ? nClass : nHeroClass;
 }
 
@@ -379,11 +533,12 @@ void D3ModClasslessUpdate()
     static unsigned s_nUpdates;
     const bool bOn = sOn();
     const bool bSwap = sSwap();
-    static bool s_bWasOn;
-    if (!bOn && !s_bWasOn)
+    const bool bDual = d3_mod_on("dual_class") != 0;  // paired heroes' costs run through this loop too
+    static bool s_bWasAny;
+    if (!bOn && !bDual && !s_bWasAny)
         return;
-    const bool bCosts = (++s_nUpdates % 30) == 0 || bOn != s_bWasOn;
-    s_bWasOn = bOn;
+    const bool bCosts = (++s_nUpdates % 30) == 0 || (bOn || bDual) != s_bWasAny;
+    s_bWasAny = bOn || bDual;
     const uint64_t uNow = sNowMs();
     for (Player * ptPlayer = PlayerGetFirstInGame(); ptPlayer; ptPlayer = PlayerGetNextInGame(ptPlayer))
     {
@@ -391,7 +546,21 @@ void D3ModClasslessUpdate()
         if (!ptACD || !ptACD->IsInWorld())
             continue;
         if (bCosts)
-            sUpdateCosts(*ptPlayer, *ptACD, bOn);
+        {
+            // Classless scales every class it lets a hero use. With Classless off, a hero that chose a
+            // second class scales that class's skills only, and a hero with no pairing scales nothing -
+            // its own skills keep the game's costs.
+            int nAllowed = kNoScaling;
+            if (bOn)
+                nAllowed = -1;
+            else if (bDual)
+            {
+                const int nPair = D3ModDualClassClassOf((uint64_t)ptPlayer->uHeroId);
+                if (nPair >= 0)
+                    nAllowed = nPair;
+            }
+            sUpdateCosts(*ptPlayer, *ptACD, nAllowed);
+        }
         const SNO snoHome = sHomeBody(*ptACD);
         if (snoHome == SNO_NONE || ptACD->GetActorSNO() == snoHome)
             continue;

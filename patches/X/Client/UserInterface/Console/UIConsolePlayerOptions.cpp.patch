@@ -1,0 +1,36 @@
+# Dual class (setting dual_class; Mods: Experimental): a hero profile card names the hero's second
+# class next to its own ("Level 60 Monk + Witch doctor"), so a pairing is visible wherever the game
+# says what a hero is. The card's portrait and everything else stay the hero's own class. Cards for
+# heroes this profile has no pairing for (a friend, a remote player) read as the game's own: only the
+# party member path knows which hero the card is for, so only that path passes the hero id.
+@@ patch mod
+@@ find
+namespace UIProfileSummary { namespace Console { void OpenForController(int32 nControllerIndex); } }  // UIConsoleProfileSummary.cpp
+@@ replace
+namespace UIProfileSummary { namespace Console { void OpenForController(int32 nControllerIndex); } }  // UIConsoleProfileSummary.cpp
+int D3ModDualClassPairingShown(uint64_t uHeroId, int nSite);  // src/mods/dual_class.cpp, at file scope so the name is not taken as this file's namespace
+@@ end
+
+@@ patch mod
+@@ find
+void DisplayPlayerInfo(CRefString sName, PlayerClass eClass, BOOL bFemale, int32 nLevel, int32 nAltLevel, BOOL bHardcore, BOOL bDeceased, BOOL bIsChallengeMode, GBID gbidPortraitFrame)
+{
+    CRefString sClass = PlayerGetClassUIName(eClass, !bFemale);
+@@ replace
+void DisplayPlayerInfo(CRefString sName, PlayerClass eClass, BOOL bFemale, int32 nLevel, int32 nAltLevel, BOOL bHardcore, BOOL bDeceased, BOOL bIsChallengeMode, GBID gbidPortraitFrame, uint64 uD3HeroId = 0)
+{
+    CRefString sClass = PlayerGetClassUIName(eClass, !bFemale);
+    const int nD3Pair = ::D3ModDualClassPairingShown(uD3HeroId, 2);  // 2: the hero profile card
+    if (nD3Pair >= 0) {
+        CRefString sD3Both;
+        sD3Both.Format("%s + %s", sClass.str(), PlayerGetClassUIName((PlayerClass)nD3Pair, TRUE).str());
+        sClass = sD3Both;
+    }
+@@ end
+
+@@ patch mod
+@@ find
+bIsChallengeMode, gbidPortraitFrame);
+@@ replace
+bIsChallengeMode, gbidPortraitFrame, m_ptPartyMember->tHeroDigest ? (uint64_t)m_ptPartyMember->tHeroDigest->hero_id().id_low() : 0ull);
+@@ end
