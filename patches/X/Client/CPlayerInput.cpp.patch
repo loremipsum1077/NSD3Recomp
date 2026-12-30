@@ -250,3 +250,26 @@ BOOL CPlayerUsePowerOnTarget(
 @@ replace
     bool D3ModAiHeroMayUse(int32); BOOL bCheckForHostiles = tInput.tBufControllerData.eInputButton == 0 && D3ModAiHeroMayUse(tInput.tBufControllerData.nControllerIndex);
 @@ end
+
+# Issue 623: the target (outline, bar at the top of the screen, names of doors and caves) is only
+# looked up again on ticks where (tick & 3) is the player's number, which at 60 frames a second is
+# every fourth frame. At 30 frames a second or fewer every frame takes two ticks (the most
+# sUpdateClientClock allows), so while the tick count is odd player 1 never gets a turn: the target
+# stays as it was, for seconds or minutes, until a frame of one tick makes the count even again.
+# Players 3 and 4 take turns with 1 and 2 the same way. Look it up as well when a player's turn
+# was stepped over. At a steady 60 frames a second nothing changes.
+@@ patch port
+@@ find
+        if (ptPlayer->tClientInfo.bQueuedHighlightForceUpdate ||
+            (dwCurrTime & 3) == ptPlayer->nPlayerIndex)
+        {
+@@ replace
+        static uint32 sardwD3ModHighlightTurn[4];
+        uint32 & dwD3ModLastTurn = sardwD3ModHighlightTurn[ptPlayer->nPlayerIndex & 3];
+        const uint32 dwD3ModTurn = (dwCurrTime - (uint32)ptPlayer->nPlayerIndex) >> 2;
+        const BOOL bD3ModSteppedOver = dwD3ModTurn != dwD3ModLastTurn;
+        dwD3ModLastTurn = dwD3ModTurn;
+        if (ptPlayer->tClientInfo.bQueuedHighlightForceUpdate || bD3ModSteppedOver ||
+            (dwCurrTime & 3) == ptPlayer->nPlayerIndex)
+        {
+@@ end
