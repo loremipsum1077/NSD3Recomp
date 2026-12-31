@@ -33,6 +33,21 @@
     }
 @@ end
 
+# Hero Siege (src/mods/hero_siege.cpp): the stone door the mod stands in the town is used to
+# enter the castle hub; the server warps the operator's own party there.
+@@ patch mod
+@@ when D3_MOD_HERO_SIEGE
+@@ find
+    ACDID idACDOperator = ptACDOperator ? ptACDOperator->id : ACDID_INVALID;
+@@ replace
+    ACDID idACDOperator = ptACDOperator ? ptACDOperator->id : ACDID_INVALID;
+    bool D3ModHeroSiegeOperate(ActorCommonData &, ActorCommonData *);
+    if (D3ModHeroSiegeOperate(tACDGizmo, ptACDOperator))
+    {
+        return;
+    }
+@@ end
+
 # Auto salvage (issue 378): an item a hero clicks to pick up is queued; src/mods/salvage.cpp
 # salvages it at the next server update if the player chose to.
 @@ patch mod

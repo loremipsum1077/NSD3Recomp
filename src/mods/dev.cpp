@@ -59,6 +59,7 @@
 #define D3_MOD_BLIZZCON d3_mod_start_on("blizzcon")
 
 void D3ModHideoutBuild() __attribute__((weak));  // src/mods/hideout.cpp, built in with Loose Files
+void D3ModHeroSiegeBuild() __attribute__((weak));  // src/mods/hero_siege.cpp, built in with the Hero Siege mod
 bool D3ModHideoutBuilderUpdate(bool bInGame) __attribute__((weak));  // src/mods/hideout_builder.cpp, likewise
 bool D3ModHideoutBuilderOn() __attribute__((weak));
 void D3ModHideoutBuilderClose() __attribute__((weak));
@@ -68,6 +69,10 @@ void D3ModDevStartup(CmdLineParams & tParams)
     if (D3ModHideoutBuild)
     {
         D3ModHideoutBuild();
+    }
+    if (D3ModHeroSiegeBuild)
+    {
+        D3ModHeroSiegeBuild();
     }
     const char * szWorld = getenv("D3_LOAD_WORLD");
     if (!szWorld)

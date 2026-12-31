@@ -242,6 +242,10 @@ static bool sLooseFind(int32 snoGroup, uint32 uGuid, char * szFile, size_t nSize
 // The hideout's files (src/mods/hideout.cpp), which that mod makes as the game starts.
 const char * D3ModHideoutFile(int32 snoGroup, uint32 uGuid);
 void D3ModHideoutRegister();
+// The Hero Siege area's files (src/mods/hero_siege.cpp), which that mod makes too, in its own
+// folder; built in only with the Hero Siege mod, hence weak.
+const char * D3ModHeroSiegeFile(int32 snoGroup, uint32 uGuid) __attribute__((weak));
+void D3ModHeroSiegeRegister() __attribute__((weak));
 
 BOOL D3ModSnoOverride(int32 snoGroup, uint32 uGuid, LPCSTR szName, FileReference & tRef)
 {
@@ -249,6 +253,14 @@ BOOL D3ModSnoOverride(int32 snoGroup, uint32 uGuid, LPCSTR szName, FileReference
     {
         FileReferenceInit(tRef, szHideout);
         return TRUE;
+    }
+    if (D3ModHeroSiegeFile)
+    {
+        if (const char * szSiege = D3ModHeroSiegeFile(snoGroup, uGuid))
+        {
+            FileReferenceInit(tRef, szSiege);
+            return TRUE;
+        }
     }
     const std::string & sFolder = sLooseFolder();
     if (sFolder.empty())
@@ -514,7 +526,7 @@ static LooseState & sLooseStateLocked(int32 snoGroup, uint32 uGuid)
         return it->second;
     }
     char szFile[512];
-    bool bLoose = D3ModHideoutFile(snoGroup, uGuid) || sLooseFind(snoGroup, uGuid, szFile, sizeof szFile);
+    bool bLoose = D3ModHideoutFile(snoGroup, uGuid) || (D3ModHeroSiegeFile && D3ModHeroSiegeFile(snoGroup, uGuid)) || sLooseFind(snoGroup, uGuid, szFile, sizeof szFile);
     return sLooseKnown[uKey] = LooseState{bLoose, false, false, false, 0};
 }
 
@@ -667,7 +679,7 @@ BOOL D3ModSnoLoadLoose(int32 snoGroup, uint32 uGuid, int32 ePriority)
             return TRUE;
         }
         char szFile[512];
-        if (bAhead && !D3ModHideoutFile(snoGroup, uGuid) && sLooseFind(snoGroup, uGuid, szFile, sizeof szFile))
+        if (bAhead && !D3ModHideoutFile(snoGroup, uGuid) && !(D3ModHeroSiegeFile && D3ModHeroSiegeFile(snoGroup, uGuid)) && sLooseFind(snoGroup, uGuid, szFile, sizeof szFile))
         {
             sPath = std::string("d3loose:/") + szFile;
             tState.bReading = true;
@@ -1189,6 +1201,10 @@ BOOL D3ModLooseRegister(BOOL bRead)
         sDumpTypes(szDump);
     }
     D3ModHideoutRegister();
+    if (D3ModHeroSiegeRegister)
+    {
+        D3ModHeroSiegeRegister();
+    }
     const std::string & sFolder = sLooseFolder();
     if (sFolder.empty())
     {

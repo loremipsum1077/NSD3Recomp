@@ -1096,6 +1096,21 @@ void UIWaypointMap::SetupWorldControls(
     list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/hideout.cpp" "${PROJECT_SOURCE_DIR}/src/mods/hideout_builder.cpp")
 endif()
 
+# D3_MOD_HERO_SIEGE=1 (setting hero_siege, at the next start) builds the first slice of the
+# Hero Siege game mode (src/mods/hero_siege.cpp, docs/HERO-SIEGE.md): a synthesized castle hub
+# with one lane in its own SNO block, a stone door in the town that leads there, and a
+# server-side wave schedule read from the save folder's hero_siege folder that spawns real
+# monsters at the lane's gate, calls out what reaches the castle, and counts the wave kills.
+# Needs the Loose Files mod, which opens the files it makes.
+set(D3_MOD_HERO_SIEGE "" CACHE STRING "Mod: Hero Siege wave slice: a castle hub with timed monster waves; 1 to turn on, empty for off")
+if(D3_MOD_HERO_SIEGE)
+    if(NOT D3_MOD_LOOSE_FILES)
+        message(FATAL_ERROR "Hero Siege needs the Loose Files mod (-DD3_MOD_LOOSE_FILES=1)")
+    endif()
+    list(APPEND D3_SHARED_HOOKS HEROSIEGE)  # strings: the leak call-out; server clock
+    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/hero_siege.cpp")
+endif()
+
 # D3_MOD_VENDOR=1 (setting vendor, at the next start) puts Deckard Cain back in New Tristram
 # as a vendor of custom legendary gems, each with an extra power that fires every so many
 # kills (src/mods/vendor.cpp). Heroes holding those gems need the mod on to load.

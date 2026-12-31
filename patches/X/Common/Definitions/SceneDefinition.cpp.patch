@@ -7,3 +7,13 @@
 @@ replace
     SNO D3ModHideoutSource(SNO); return CRefString(gszMinimapTexturePrefix) + SNOToString(SCENE_SNO, D3ModHideoutSource(snoScene), FALSE);
 @@ end
+
+# Hero Siege (src/mods/hero_siege.cpp): a copied scene draws the map picture of the scene it was
+# made from, by name.
+@@ patch mod
+@@ when D3_MOD_HERO_SIEGE
+@@ find
+    SNO D3ModHideoutSource(SNO); return CRefString(gszMinimapTexturePrefix) + SNOToString(SCENE_SNO, D3ModHideoutSource(snoScene), FALSE);
+@@ replace
+    SNO D3ModHeroSiegeSource(SNO); SNO D3ModHideoutSource(SNO); return CRefString(gszMinimapTexturePrefix) + SNOToString(SCENE_SNO, D3ModHideoutSource(D3ModHeroSiegeSource(snoScene)), FALSE);
+@@ end

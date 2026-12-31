@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""playtest.py: runs the closed-loop playtest bot (D3_PLAYTEST=rift or rift-fight) on a copy of a save.
+"""playtest.py: runs the closed-loop playtest bot (D3_PLAYTEST=rift, rift-fight or siege) on a copy of a save.
 
     python3 tools/playtest.py --exe <build>/d3.exe --save <adventure save folder>
         [--mode rift|rift-fight] [--fight-seconds 25] [--input "12:A 18:A"]
@@ -82,7 +82,7 @@ def main() -> int:
     )
     ap.add_argument("--exe", type=pathlib.Path, required=True, help="path to the built d3 executable")
     ap.add_argument("--save", type=pathlib.Path, required=True, help="Adventure Mode save folder (copied, never modified)")
-    ap.add_argument("--mode", choices=["rift", "rift-fight"], default="rift", help="playtest mode (default: rift)")
+    ap.add_argument("--mode", choices=["rift", "rift-fight", "siege"], default="rift", help="playtest mode (default: rift)")
     ap.add_argument("--fight-seconds", type=int, default=None, help="override D3_PLAYTEST_FIGHT_SECONDS in rift-fight mode")
     ap.add_argument("--input", default="10:A 16:A 22:A", help="D3_INPUT_SCRIPT to reach town from the title screen")
     ap.add_argument("--timeout", type=float, default=180.0, help="hard timeout in seconds (default: 180)")

@@ -655,6 +655,8 @@ static const char * const kD3ModWorldRows[][3] = {
      "A place of your own with the town's services, on every act's waypoint map."},
     {"Hideout is home", "on hideout_home",
      "Town portals lead to your hideout instead of the town."},
+    {"Hero Siege", "on* hero_siege",
+     "Experimental: a castle to hold against timed monster waves, reached through the town's stone door."},
     {"Season", "set* season 0=off|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40",
      "Season Journey and seasonal heroes offline. Its theme and the Altar of Rites have their own rows below. A change ends the season."},
     {"New season every", "set* season_rotate 0=off|15=15 days|30=30 days|60=60 days|90=90 days",
@@ -947,6 +949,9 @@ extern "C" __attribute__((weak)) int d3_renderer_filters(void);
 // The hideout is built in only with the Loose Files mod (src/mods/hideout.cpp).
 extern "C" __attribute__((weak)) int d3_mod_hideout_built(void);
 
+// The Hero Siege slice is built in only with the Hero Siege mod (src/mods/hero_siege.cpp).
+extern "C" __attribute__((weak)) int d3_mod_hero_siege_built(void);
+
 // The PS4 pack a Switch build reads (src/mods/loose_files.cpp): 1 textures, 2 cutscenes, 4 fonts.
 extern "C" __attribute__((weak)) int d3_ps4_pack_parts(void);
 extern "C" __attribute__((weak)) int d3_ps4_pack_fonts(void);   // its fonts are for the game's language
@@ -982,6 +987,10 @@ static inline bool sRowShown(const char * szCommand)
     if (strncmp(tRow.szName, "hideout", 7) == 0)
     {
         return d3_mod_hideout_built != nullptr;
+    }
+    if (strcmp(tRow.szName, "hero_siege") == 0)
+    {
+        return d3_mod_hero_siege_built != nullptr;
     }
     if (strcmp(tRow.szName, "graphics") == 0)
     {

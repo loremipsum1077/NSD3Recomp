@@ -27,6 +27,10 @@ const char * D3ModLooseStringHash(SNO snoStringList, uint32 uHash);     // src/m
 #if D3_HOOK_HIDEOUT
 const char * D3ModHideoutString(SNO snoStringList, const char * szLabel);  // src/mods/hideout.cpp
 #endif
+#if D3_HOOK_HEROSIEGE
+const char * D3ModHeroSiegeString(SNO snoStringList, const char * szLabel);  // src/mods/hero_siege.cpp
+void D3ModHeroSiegeUpdate();
+#endif
 #if D3_HOOK_PVP
 const char * D3ModPvpString(SNO snoStringList, const char * szLabel);  // src/mods/pvp.cpp
 void D3ModPvpServerUpdate();
@@ -87,6 +91,12 @@ const char * D3ModString(SNO snoStringList, const char * szLabel)
         szText = D3ModHideoutString(snoStringList, szLabel);
     }
 #endif
+#if D3_HOOK_HEROSIEGE
+    if (!szText)
+    {
+        szText = D3ModHeroSiegeString(snoStringList, szLabel);
+    }
+#endif
     return szText;
 }
 
@@ -123,5 +133,8 @@ void D3ModServerUpdate()
 #endif
 #if D3_HOOK_PVP
     D3ModPvpServerUpdate();
+#endif
+#if D3_HOOK_HEROSIEGE
+    D3ModHeroSiegeUpdate();
 #endif
 }

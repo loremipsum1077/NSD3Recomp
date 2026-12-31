@@ -18,9 +18,23 @@ network between areas.
 
 - Definitions are synthesized the way the hideout synthesizes them: clone a game
   `WorldDefinition`/`LevelAreaDefinition`/`MarkerSetDefinition` and write the changed
-  fields, name the level area so the act reads off the name, flag the hub as town, build
-  lane marker sets with a `spawnlike` source level area so spawns resolve inside the lane
-  (`snoLevelAreaOverrideForSpawns`).
+  fields, name the level area so the act reads off the name, build lane marker sets with a
+  `spawnlike` source level area so spawns resolve inside the lane
+  (`snoLevelAreaOverrideForSpawns`). The hub's level area is a copy of the game's hub with
+  its town flags **off**: a town level area over dungeon tiles is what the game's spawn
+  search refuses, and the hub's town character (checkpoint, shops, respawn) is mode
+  behavior, not a definition flag. The world keeps the game's
+  `WDF_TREAT_AS_ONE_SCENE`/non-uniform-scene-size flags — without them nothing spawns in
+  the synthesized world.
+- A synthesized world's entrance exists only if a scene-attached marker set holds a start
+  marker whose actor has a `PORTAL_DESTINATION`-type gizmo (e.g. `Start_Location_Team_0`);
+  dungeon-portal actors add minimap portals and proximity interaction, not entrance
+  registrations. Entering it runs the engine's keep-all-active recipe per scene
+  (`SPlayerMarkSceneAsEntered` + `SceneCommonDataActivate` +
+  `InactiveMarkerActivateAllInScene`) — without it scenes and their monsters stay dormant.
+  Gate, leak, start and door points are snapped to the nearest walkable ground cell of the
+  source scene definition: a hand-picked point may hold no ground, and an ungrounded start
+  lands the party wherever the engine finds the nearest real one.
 - Registration is via the SNO TOC (`SNOFileAddEntry` pattern) in the Hero Siege reserved
   block (`hero-siege-architecture`); definitions are served as loose files like the
   hideout's, in the mode's own folder beside the save.
@@ -35,6 +49,10 @@ network between areas.
 - Must not reuse, modify or overlap the hideout's worlds, its layout files, or its 930000
   SNO block.
 - No seamless overland: areas join only through the warp path above.
+- Known limit (wave slice): scene copies carry no door pairings a monster brain can cross,
+  so wave units do not walk across synthesized tile boundaries yet — a lane is provably a
+  single walkable strip whose gate sits within the engine's monster activation range of the
+  defense line. Cross-tile marching needs the scene-copy door pairing solved.
 - Geometry numbers are this mode's design; WC3 terrain dimensions are reference only.
 - Art is re-cut from the copy's existing scene/prop/monster pools; no new asset formats.
 

@@ -9,6 +9,11 @@
 //   D3_PLAYTEST=rift-fight: enters the rift as above, moves and fights (reusing ai_heroes.cpp)
 //       for a set time (D3_PLAYTEST_FIGHT_SECONDS, default 25), portals back to town, and passes
 //       only if the hero moved, killed at least one monster, and returned to town alive.
+//   D3_PLAYTEST=siege: the Hero Siege wave slice's proof run (D3_MOD_HERO_SIEGE build): from an
+//       Adventure Mode town, walks to the stone door the slice stands there, enters the castle
+//       hub, holds at the heroes' spot while the wave scheduler spawns, and passes only when at
+//       least two waves came, at least one monster was seen closing in, at least one leaked into
+//       the castle's leak region, and at least one wave monster was killed.
 //
 // Each step logs one line prefixed with "playtest: " to stderr, ending with "playtest: pass" or
 // "playtest: fail <step>: <reason>". Run with D3_WINDOW_HIDDEN=1 (D3_HEADLESS=1 skips input) and
@@ -61,6 +66,17 @@ extern "C" void d3_mods_clean_exit(void);  // src/host/mod_settings.cpp
 bool D3ModAiHeroFightStep(Player & tPlayer, ActorCommonData & tHero, int64_t nNow);  // src/mods/ai_heroes.cpp
 void D3ModAiHeroResetMind(int32 nController);  // src/mods/ai_heroes.cpp
 
+// The Hero Siege slice's report (src/mods/hero_siege.h), built in only with that mod, hence weak.
+int D3ModHeroSiegeWorld(void) __attribute__((weak));
+int D3ModHeroSiegeDoor(void) __attribute__((weak));
+int D3ModHeroSiegeDoorSno(void) __attribute__((weak));
+void D3ModHeroSiegeDoorPos(float * px, float * py) __attribute__((weak));
+int D3ModHeroSiegeWaves(void) __attribute__((weak));
+int D3ModHeroSiegeLeaks(void) __attribute__((weak));
+int D3ModHeroSiegeKills(void) __attribute__((weak));
+void D3ModHeroSiegeStart(int * px, int * py) __attribute__((weak));
+SNO ActGetCurrentHubWorldSNO();  // X/Common/Act.cpp
+
 namespace {
 
 // Actor SNOs for the Nephalem Obelisk and the Nephalem Rift portal it opens.
@@ -76,6 +92,9 @@ constexpr int64_t kTimeoutGoPortalMs = 25000;
 constexpr int64_t kTimeoutEnterRiftMs = 30000;
 constexpr int64_t kDefaultFightMs = 25000;
 constexpr int64_t kTimeoutReturnTownMs = 60000;
+constexpr int64_t kTimeoutGoDoorMs = 60000;
+constexpr int64_t kTimeoutEnterHubMs = 30000;
+constexpr int64_t kTimeoutHoldMs = 240000;
 constexpr int64_t kStuckTimeoutMs = 6000;
 
 // Pass thresholds for rift-fight mode.
@@ -118,6 +137,7 @@ enum Mode
     M_OFF = 0,
     M_RIFT = 1,
     M_RIFT_FIGHT = 2,
+    M_SIEGE = 3,
 };
 
 enum State
@@ -130,6 +150,9 @@ enum State
     S_ENTER_RIFT,
     S_FIGHT,
     S_RETURN_TOWN,
+    S_GO_DOOR,
+    S_ENTER_HUB,
+    S_HOLD,
     S_DONE,
 };
 
@@ -145,6 +168,9 @@ const char * StepName(State eState)
     case S_ENTER_RIFT: return "enter_rift";
     case S_FIGHT: return "fight";
     case S_RETURN_TOWN: return "return_town";
+    case S_GO_DOOR: return "go_door";
+    case S_ENTER_HUB: return "enter_hub";
+    case S_HOLD: return "hold";
     case S_DONE: return "done";
     }
     return "unknown";
@@ -322,6 +348,11 @@ struct Bot
     int64_t nPortalCastAt = 0;
     int64_t nClearUntil = 0;
     int nClearTries = 0;
+
+    // siege state
+    float flFoeFirst = 0.f;   // distance the first wave monster was seen at
+    float flFoeClosest = 1e9f;
+    bool bFoeLogged = false;
 
     void Enter(State eNext, int64_t nNow)
     {
@@ -508,15 +539,28 @@ void Init(int64_t nNow)
                 g_bot.nFightMs = (int64_t)nSec * 1000;
         }
     }
+    else if (strcmp(szEnv, "siege") == 0)
+    {
+        g_bot.nMode = M_SIEGE;
+        if (!D3ModHeroSiegeWorld || !D3ModHeroSiegeDoor || !D3ModHeroSiegeWaves ||
+            !D3ModHeroSiegeLeaks || !D3ModHeroSiegeKills || !D3ModHeroSiegeStart)
+        {
+            fprintf(stderr, "playtest: unknown D3_PLAYTEST=siege (no Hero Siege slice in this build)\n");
+            fflush(stderr);
+            g_bot.nMode = M_OFF;
+            return;
+        }
+    }
     else
     {
-        fprintf(stderr, "playtest: unknown D3_PLAYTEST=%s (expected rift, rift-fight, or 1)\n", szEnv);
+        fprintf(stderr, "playtest: unknown D3_PLAYTEST=%s (expected rift, rift-fight, siege, or 1)\n", szEnv);
         fflush(stderr);
         g_bot.nMode = M_OFF;
         return;
     }
     g_bot.Enter(S_WAIT_TOWN, nNow);
-    fprintf(stderr, "playtest: started (mode %s)\n", g_bot.nMode == M_RIFT_FIGHT ? "rift-fight" : "rift");
+    fprintf(stderr, "playtest: started (mode %s)\n",
+            g_bot.nMode == M_RIFT_FIGHT ? "rift-fight" : g_bot.nMode == M_SIEGE ? "siege" : "rift");
     fflush(stderr);
 }
 
@@ -608,7 +652,10 @@ void D3ModPlaytestUpdate()
         const bool bPortal = FindGizmoBySno(tHere.idSWorld, tHere.wp, kSnoRiftPortal, true) != NULL;
         float flHintX = 0.f, flHintY = 0.f;
         const bool bHint = ACDIsInTown(*ptHero) && TownObeliskHint(sWorld, flHintX, flHintY);
-        if (!bObelisk && !bPortal && !bHint)
+        // The siege run needs a town of any mode; the rift runs need the Adventure Mode one.
+        const bool bSiegeTown = g_bot.nMode == M_SIEGE &&
+            (ACDIsInTown(*ptHero) || WorldCommonGetWorldSNO(tHere.idSWorld) == ActGetCurrentHubWorldSNO());
+        if (!bSiegeTown && !bObelisk && !bPortal && !bHint)
         {
             g_bot.nReadySince = 0;
             return;
@@ -628,6 +675,11 @@ void D3ModPlaytestUpdate()
         g_bot.bSawObelisk = bObelisk;
         fprintf(stderr, "playtest: entered world %s\n", sWorld.c_str());
         fflush(stderr);
+        if (g_bot.nMode == M_SIEGE)
+        {
+            g_bot.Enter(S_GO_DOOR, nNow);
+            return;
+        }
         g_bot.Enter(S_GO_OBELISK, nNow);
         return;
     }
@@ -943,6 +995,146 @@ void D3ModPlaytestUpdate()
 
         // Stand still while Town Portal channels.
         d3_ai_pad(0, 0, 0, -1);
+        return;
+    }
+
+    case S_GO_DOOR:
+    {
+        if (nNow - g_bot.nStateSince > kTimeoutGoDoorMs)
+            Finish(false, StepName(S_GO_DOOR), "timed out finding the siege door in town");
+        if (!bInWorld)
+            return;
+        const WorldPlace tHere = ptHero->GetPlace();
+        if (WorldCommonGetWorldSNO(tHere.idSWorld) == (SNO)D3ModHeroSiegeWorld())
+        {
+            fprintf(stderr, "playtest: already in the hub\n");
+            fflush(stderr);
+            D3ModAiHeroResetMind(ptPlayer->nControllerIndex);
+            g_bot.Enter(S_HOLD, nNow);
+            return;
+        }
+        const ACDID idDoor = (ACDID)D3ModHeroSiegeDoor();
+        // Find the door in this side's table by its actor SNO and where the server stood it:
+        // the client's number for a server-spawned actor differs from the server's own.
+        const int nDoorSno = D3ModHeroSiegeDoorSno ? D3ModHeroSiegeDoorSno() : 0;
+        float flDoorX = 0.f, flDoorY = 0.f;
+        if (D3ModHeroSiegeDoorPos)
+            D3ModHeroSiegeDoorPos(&flDoorX, &flDoorY);
+        ActorCommonData * ptDoor = nDoorSno != 0
+            ? FindGizmoBySno(tHere.idSWorld, Vector3D(flDoorX, flDoorY, 0.f), (SNO)nDoorSno, false) : NULL;
+        if (ptDoor && hypotf(ptDoor->GetPlace().wp.x - flDoorX, ptDoor->GetPlace().wp.y - flDoorY) > 40.f)
+            ptDoor = NULL;
+        if (!ptDoor)
+        {
+            if (nNow - g_bot.nStateSince > 30000 && !g_bot.bMenuLogged)
+            {
+                g_bot.bMenuLogged = true;
+                fprintf(stderr, "playtest: door probe server_id=%u sno=%d at (%.0f, %.0f) found=%d here=%s\n",
+                        (unsigned)idDoor, nDoorSno, flDoorX, flDoorY, ptDoor ? 1 : 0,
+                        WorldName(tHere.idSWorld).c_str());
+                fflush(stderr);
+            }
+            return;  // the server puts one near the hero; wait for it
+        }
+        const int nWalk = g_bot.WalkToPoint(*ptPlayer, tHere, ptDoor->GetPlace().wp.x, ptDoor->GetPlace().wp.y,
+                                            3.5f, nNow);
+        if (nWalk < 0)
+        {
+            fprintf(stderr, "playtest: stuck going to door hero=(%.0f, %.0f, %.0f) door=(%.0f, %.0f, %.0f) dist=%.0f\n",
+                    tHere.wp.x, tHere.wp.y, tHere.wp.z, ptDoor->GetPlace().wp.x, ptDoor->GetPlace().wp.y,
+                    ptDoor->GetPlace().wp.z,
+                    hypotf(tHere.wp.x - ptDoor->GetPlace().wp.x, tHere.wp.y - ptDoor->GetPlace().wp.y));
+            fflush(stderr);
+            Finish(false, StepName(S_GO_DOOR), "stuck on the way to the siege door");
+        }
+        if (nWalk > 0)
+        {
+            fprintf(stderr, "playtest: reached the siege door\n");
+            fflush(stderr);
+            g_bot.Enter(S_ENTER_HUB, nNow);
+            g_bot.Tap(D3_PAD_A, nNow);
+        }
+        return;
+    }
+
+    case S_ENTER_HUB:
+    {
+        if (nNow - g_bot.nStateSince > kTimeoutEnterHubMs)
+            Finish(false, StepName(S_ENTER_HUB), "world did not change after using the siege door");
+        if (!bInWorld)
+            return;
+        const WorldPlace tHere = ptHero->GetPlace();
+        if (WorldCommonGetWorldSNO(tHere.idSWorld) == (SNO)D3ModHeroSiegeWorld())
+        {
+            fprintf(stderr, "playtest: entered hub world %s\n", WorldName(tHere.idSWorld).c_str());
+            fflush(stderr);
+            D3ModAiHeroResetMind(ptPlayer->nControllerIndex);
+            g_bot.Enter(S_HOLD, nNow);
+            return;
+        }
+        // Retry pressing confirm if still standing in town at the door.
+        if (nNow - g_bot.nLastAction >= 3000 && g_bot.nTries < 3)
+        {
+            ++g_bot.nTries;
+            g_bot.nLastAction = nNow;
+            g_bot.Tap(D3_PAD_A, nNow);
+        }
+        return;
+    }
+
+    case S_HOLD:
+    {
+        if (nNow - g_bot.nStateSince > kTimeoutHoldMs)
+        {
+            char szReason[256];
+            snprintf(szReason, sizeof szReason,
+                     "timed out holding the castle (waves=%d leaks=%d kills=%d closest=%.0f)",
+                     D3ModHeroSiegeWaves(), D3ModHeroSiegeLeaks(), D3ModHeroSiegeKills(),
+                     g_bot.bFoeLogged ? g_bot.flFoeClosest : -1.f);
+            Finish(false, StepName(S_HOLD), szReason);
+        }
+        if (!bInWorld)
+            return;
+        if (!ptHero->IsAlive())
+            Finish(false, StepName(S_HOLD), "hero died at the castle");
+        const WorldPlace tHere = ptHero->GetPlace();
+        if (WorldCommonGetWorldSNO(tHere.idSWorld) != (SNO)D3ModHeroSiegeWorld())
+            Finish(false, StepName(S_HOLD), "hero left the castle");
+
+        // What the scheduler has sent, and how near the closest of it has come.
+        if (ActorCommonData * ptFoe = FindNearestFoe(*ptHero, tHere, 400.f))
+        {
+            const float flDist = hypotf(ptFoe->GetPlace().wp.x - tHere.wp.x, ptFoe->GetPlace().wp.y - tHere.wp.y);
+            if (!g_bot.bFoeLogged)
+            {
+                g_bot.bFoeLogged = true;
+                g_bot.flFoeFirst = flDist;
+                fprintf(stderr, "playtest: first wave monster seen at %.0f\n", flDist);
+                fflush(stderr);
+            }
+            g_bot.flFoeClosest = fminf(g_bot.flFoeClosest, flDist);
+        }
+
+        // Fight when something is in reach; otherwise hold at the heroes' spot, walking back
+        // to it if the fight carried the hero toward the gate.
+        if (!D3ModAiHeroFightStep(*ptPlayer, *ptHero, nNow))
+        {
+            int nStartX = 0, nStartY = 0;
+            D3ModHeroSiegeStart(&nStartX, &nStartY);
+            if (hypotf(tHere.wp.x - (float)nStartX, tHere.wp.y - (float)nStartY) > 45.f)
+                g_bot.WalkToPoint(*ptPlayer, tHere, (float)nStartX, (float)nStartY, 8.f, nNow);
+            else
+                d3_ai_pad(0, 0, 0, -1);
+        }
+
+        const int nWaves = D3ModHeroSiegeWaves(), nLeaks = D3ModHeroSiegeLeaks(), nKills = D3ModHeroSiegeKills();
+        if (nWaves >= 2 && nLeaks >= 1 && nKills >= 1 && g_bot.bFoeLogged)
+        {
+            fprintf(stderr, "playtest: held the castle (waves=%d leaks=%d kills=%d foe %.0f -> %.0f)\n",
+                    nWaves, nLeaks, nKills, g_bot.flFoeFirst, g_bot.flFoeClosest);
+            fflush(stderr);
+            Finish(true, StepName(S_DONE), "");
+        }
         return;
     }
 

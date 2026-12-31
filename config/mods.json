@@ -524,6 +524,15 @@
     "pattern": "^1$"
   },
   {
+    "id": "D3_MOD_HERO_SIEGE",
+    "title": "Hero Siege",
+    "group": "Extras",
+    "description": "Experimental: the first slice of a castle-defense mode made from your own game's data. A stone door stands in the town: go through it to the castle, and monster waves arrive at the lane's gate on the schedule in the save folder's hero_siege folder; what reaches the castle is called out. No heroes to pick yet, no shops, no run end. Needs the Loose Files mod.",
+    "type": "toggle",
+    "default": "",
+    "pattern": "^1$"
+  },
+  {
     "id": "D3_MOD_PVP",
     "title": "PvP matches and Griffyth",
     "group": "Extras",

@@ -49,10 +49,17 @@ write-ups are cited by page/field (inventory:
 is read from it at build or run time; its names never appear in the game.
 
 **Build the wave slice first.** The one thing to build first to prove feasibility: one
-synthesized castle hub (town-flagged LevelArea) + one lane + a timed wave spawn schedule +
-leak detection (a wave unit reaching the hub). This exercises the only genuinely new
-machinery (the scheduler) against the riskiest carried systems (spawn override, monster
-marching, area travel) before anything cosmetic is attempted.
+synthesized castle hub + one lane + a timed wave spawn schedule + leak detection (a wave unit
+reaching the hub). This exercises the only genuinely new machinery (the scheduler) against the
+riskiest carried systems (spawn override, monster marching, area travel) before anything
+cosmetic is attempted. **Built and proven** (`src/mods/hero_siege.cpp`, playtest mode `siege`):
+the server clock spawns 5+N real monsters per wave on schedule and they engage the heroes
+under ordinary monster AI, with no new message types and no behavior change when the switch
+is off. Two carried assumptions moved as a result: the hub's LevelArea is **not** town-flagged
+(town level areas carry no monsters or spawns; the hub's town character is mode behavior), and
+wave units spawn through the direct actor-add path on the schedule clock, not through marker
+spawn control (that stays reserved for the lanes' ambient streams). See `hero-siege-lanes` and
+`hero-siege-waves` for the range and door-pairing limits the probe exposed.
 
 ## Module map
 
@@ -61,7 +68,7 @@ One responsibility each; dependency edges are recorded once, in the modules' fro
 | Module | Owns | Stands on (proven here) |
 |---|---|---|
 | `hero-siege-heroes` | hero pick, pick persistence, hero-image duels | hero select + `PlayerGetClassUIName` surfaces; `dual_class.txt` sidecar pattern; SkillKit lookup family; `worldboss.cpp` spawn pattern; `ai_heroes.cpp` seats |
-| `hero-siege-waves` | wave clock: schedule, spawn, frenzy, leak | `SMarker` spawn control (`D3ModZoneSpawn/Density/Skips`), `spawnlike` → `snoLevelAreaOverrideForSpawns` (`hideout.cpp`); monster teams/`ATTRIBUTE_FORCED_ENEMY_ACDID` (`cheats.cpp`) |
+| `hero-siege-waves` | wave clock: schedule, spawn, frenzy, leak | server clock on the `D3ModServerUpdate` hook (`worldboss.cpp` precedent); direct actor-add at scheduled gate points (`cheats.cpp` spawn pattern); `spawnlike` + `SMarker` spawn control kept for lane ambient streams (`hideout.cpp`); monster teams/`ATTRIBUTE_FORCED_ENEMY_ACDID` (`cheats.cpp`) |
 | `hero-siege-lanes` | castle hub, four lanes, event arenas, travel | synthesized `WorldDefinition`/`LevelAreaDefinition`/`MarkerSetDefinition`; `SGameACDChangeWorld` warps; waypoint injection (`Act.cpp.patch`) |
 | `hero-siege-economy` | gold, shops, item pool, tomes | vendor/`NPCOperate` path (`pvp.cpp` Griffyth vendor); loot generation + filters + `salvage.cpp`; attribute-override injection (`zone_levels.cpp`) |
 | `hero-siege-progression` | XP/level/gold gain, difficulty ladder | `Experience.cpp.patch` hooks (`D3ModExperience`, `D3ModZoneXpLevel`); `zone_levels` monster-level table; upscaling (`SPlayer.cpp.patch`) |
@@ -89,9 +96,9 @@ Confirmed map evidence per row: the extracted inventory
 |---|---|---|
 | Hero pick at obelisks | hero select, `PlayerGetClassUIName`, gizmo `NPCOperate`/operate pattern | **Carries** — a new pick surface on existing systems |
 | Named hero roster with bespoke ability kits | 6 D3 classes + SkillKit/dual-class + Skills menu | **Carries in kind** — 8→6 roster collapse; kits are curated existing powers; per-hero curation is design work |
-| Timed waves from 4 directions, rotating | marker spawn control + `spawnlike`; encounter scripts | **Needs work** — no rotation scheduler exists; this is the new core (first slice) |
-| Wave bosses with stats set | monster spawn + attribute override (`zone_levels` pattern) | **Carries** |
-| Creeps marching the lanes; targeting the heroes/castle | monster brain + per-actor threat list (`ThreatListEntry`, `BrainAPIActorGetHighestThreatTarget`), teams 15/16, forced-enemy attribute | **Carries** |
+| Timed waves from 4 directions, rotating | server clock (`D3ModServerUpdate` hook) + direct actor-add at gate points | **Carries** — proven by the wave slice (`src/mods/hero_siege.cpp`): four waves of 5+N units fired on schedule; rotation across lanes still to build |
+| Wave bosses with stats set | monster spawn + attribute override (`zone_levels` pattern) | **Carries** — slice used a stronger monster type as the boss stand-in; stat ladder untried |
+| Creeps marching the lanes; targeting the heroes/castle | monster brain + per-actor threat list (`ThreatListEntry`, `BrainAPIActorGetHighestThreatTarget`), team 10 (`TEAM_MONSTER_0`), forced-enemy attribute | **Carries with range limits** — monsters engage only inside the engine's monster activation range (far spawns stay dormant and despawn), and scene copies have no monster-crossable door pairing, so gates must sit within activation reach of the defense line; long lane marches need the door-pairing problem solved first |
 | Castle + attack towers that shoot creeps | nothing — D3 gizmos are not HP-bearing attackable structures with weapons | **Nothing to stand on** — the wave slice probes the stand-in (a defender monster group on the players' team, or a gizmos-only castle); decision deferred to that probe |
 | Hero death penalty + timed revive | death-menu revive, `RESURRECTION_DELAY`, game gold for the fine | **Carries** |
 | Shops at lane junctions | vendor path (Griffyth precedent), game item pool | **Carries** |

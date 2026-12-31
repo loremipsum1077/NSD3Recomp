@@ -48,6 +48,16 @@ mapSNOToDynRunInfo.SetHashTableSize_Tracked(0x10000)
     SNO D3ModHideoutSource(SNO); uint32 dwIndex = D3ModHideoutSource(sno);
 @@ end
 
+# Hero Siege (src/mods/hero_siege.cpp): a copied scene prefetches what the scene it was made
+# from needs.
+@@ patch mod
+@@ when D3_MOD_HERO_SIEGE
+@@ find
+    SNO D3ModHideoutSource(SNO); uint32 dwIndex = D3ModHideoutSource(sno);
+@@ replace
+    SNO D3ModHeroSiegeSource(SNO); SNO D3ModHideoutSource(SNO); uint32 dwIndex = D3ModHideoutSource(D3ModHeroSiegeSource(sno));
+@@ end
+
 # The folder's files wait in lists by priority, as the game's own reads do, and one asked for
 # again at a higher priority moves up. Arriving after a warp, the game waits behind the loading
 # screen for what the area has asked for; it counted only archive reads, so with PS4 data the

@@ -19,12 +19,19 @@ reaching the castle side of a lane).
 
 - The schedule is a text file beside the save (`<save>/hero_siege/waves.txt`), following
   the zone-text pattern of `hideout.cpp` (`ZonesFolder`/`ReadZone`), read server-side.
-- Wave groups spawn through the lanes' synthesized marker sets: the `spawnlike` →
-  `snoLevelAreaOverrideForSpawns` mechanism plus marker spawn control
-  (`D3ModZoneSpawn`, `D3ModZoneDensity`, `D3ModZoneSkips`).
-- Wave units are ordinary monster actors on a hostile team (the `cheats.cpp` team-15/16
-  monster-vs-everyone precedent) with attribute overrides from the difficulty ladder
-  (`hero-siege-progression`).
+- Wave groups spawn on the scheduler's own clock through the direct actor-add path
+  (`GBAddWithEncounterAddStruct`, the `cheats.cpp` spawn precedent) at the lane gate's
+  snapped ground point. Marker spawn control (`D3ModZoneSpawn`, `D3ModZoneDensity`,
+  `D3ModZoneSkips`) and the `spawnlike` → `snoLevelAreaOverrideForSpawns` mechanism are
+  kept for the lanes' ambient creep streams, not for scheduled waves: a wave needs an
+  exact count, composition and moment, and the engine's spawn search only accepts
+  positions on live navmesh ground.
+- Wave units are ordinary monster actors on a monster team (`TEAM_MONSTER_0`, the game's
+  own hostile-to-heroes team) with `ATTRIBUTE_FORCED_ENEMY_ACDID` aimed at a hero, plus
+  attribute overrides from the difficulty ladder (`hero-siege-progression`). The brain
+  engages only within the engine's monster activation range: units spawned farther out
+  stay dormant and despawn — so gates must sit within activation reach of what they
+  attack (proven by the wave slice: units closed from ~95 to ~5 units on their own).
 - Countdown and warnings use the game's own HUD text via string overrides
   (`D3ModString(SNO, …)` hook family), not new UI.
 
@@ -83,8 +90,9 @@ borrowed shape.
 
 ## Acceptance probes
 
-- a 2-wave `waves.txt` on the east lane → actors spawn at the east gate on schedule and
-  move toward the hub without script driving them.
+- a 2-wave `waves.txt` on one lane → actors spawn at its gate on schedule and engage the
+  defense without script driving them (proven for a single castle-gate lane by the wave
+  slice, playtest mode `siege`).
 - a wave unit reaching the hub side triggers the leak response within the scheduled delay.
 - the same schedule file on headless host and client builds produces identical wave times.
 - density knob scales wave sizes only inside siege runs; a switch-off build spawns monsters
