@@ -45,20 +45,41 @@ reaching the castle side of a lane).
 
 ## Borrowed
 
-- Four lanes and the rotation: `war3map.j` — `Golden_Creep_Spawn_{L,R,U,D}_{1..4}` trigger
-  families, `Nextwave_{Trai,Tren,Phai,Duoi}` spawn rects, "a huge darkness wave attacks
-  from WEST/NORTH/EAST/SOUTH" warnings, `Next Wave:` timer dialog, "Final wave in 60
-  seconds" countdown.
-- Wave bosses: `Next1`…`Next8` — spawn a level-10 hero, stats set to 200/200/200, ordered
-  to attack the castle arena (confirmed body).
-- Frenzy: `Golden_Creep_Spawn_*` turns random defenders' targets into gold-bloodlust
-  units added to a frenzy group ordered at the castle arena; message "Creeps Frenzy !!!".
-- Leak rule: `Leak_1` — a boss entering the castle area, 75 s + 30 s delay, then four race
-  army groups all attack the castle arena.
-- **Unconfirmed:** per-wave composition, spawn interval, creep level ramp, and the number
-  of waves — 2.26-era guides describe a countdown bar, 12 special attacks, dragons at each
-  level-up; those numbers are version-specific. Probe: enumerate the wave-timer trigger
-  bodies and their time/unit-count constants in `war3map.j`.
+Confirmed from the map script (`war3map.j` dynamic-trigger engine), inventory §3:
+
+- **Exactly twelve waves.** A "Next Wave:" countdown of 240 s runs between waves;
+  on expiry, wave *N* spawns 5 + N hostile units of that wave's type at each of four
+  gate rects (`Nextwave_*` family), attack-ordered at the castle arena, then the
+  countdown re-arms; the wave counter ending at 12 stops the cycle. The wave type
+  escalates through a twelve-entry standard-WC3 creep table (one type per wave).
+- **Direction rotation by wave number:** wave 1 attacks from west, 2 north, 3 east,
+  4 south, recurring — the "huge darkness wave attacks from …" warnings branch on
+  the wave counter.
+- **Wave reward:** every living, in-play hero (all eight seats) receives a temporary
+  speed-bonus item each wave, skipped if already flagged.
+- **Continuous lane streams:** eight lane spawn rects respawn on 15/14/13/12 s timers
+  (faster as the map's game level rises), each cycle spawning three successive unit
+  types from a twenty-entry race-cycle table (five undead, five orc, five night-elf,
+  five human), groups of 3–4 units, all attack-ordered at the castle.
+- **Boss cycle:** every 75→60 s (faster with game level), four boss hero types
+  (`Uear`/`Othr`/`Ekgg`/`Hlgr`) rotate through the eight lane rects; each boss's
+  three primary stats are *set* to a per-lane multiplier × (25 + 25 × difficulty
+  level), its level is 2/4/7, and it is granted up to three custom abilities from a
+  twelve-ability table. The `Next1`…`Next8` leak-boss spawns sit in the same family.
+- **Dragon attacks:** on the level-escalation timers, a dragon group spawns from two
+  rects and attacks the castle.
+- **Frenzy (`-buy tomes`):** a one-shot purchase arms `Golden_On`, after which
+  `Golden_Creep_Spawn_{L,R,U,D}_{1..4}` periodic triggers (40 s each, four lanes ×
+  four spawn points) keep adding gold-bloodlust creeps owned by the frenzy player
+  and ordered at the castle arena; message "Creeps Frenzy !!!".
+- **Leak rule:** `Leak_1` — a boss entering the castle area, 75 s + 30 s delay, then four
+  race army groups all attack the castle arena.
+- **Kill gold is never redistributed by script** — the map relies on per-unit WC3
+  bounties, so the last hitter keeps it.
+
+What 2.26-era guides add (6-minute gaps, "12 special attacks") describes a different
+variant family; where a write-up and the map copy disagree, the copy governs the
+borrowed shape.
 
 ## Acceptance probes
 

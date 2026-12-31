@@ -45,9 +45,15 @@ and how the run itself ramps (difficulty ladder, monster level curve).
 - The ladder: extreme mode level 1–999, level 4 selected at game start, changeable once,
   active only at "game level 1" (`STRING 953`, `STRING 962`); re-cut as the run difficulty
   setting.
-- "Game level" as a difficulty-of-the-day notion: exists in the map's own text; its
-  mechanics **unconfirmed** — probe: grep `war3map.j` for the level gates behind
-  `-random`/`-repick`/`-extreme`.
+- "Game level" is confirmed as a scripted escalation, not a day-of-week notion: the
+  engine runs a "Power Up:" ladder — "Level 2 Time:" at 600 s, "Level 3 Time:" at 500 s,
+  then 400 s, then 300 s cycles — raising a per-lane difficulty multiplier from 1 to 4,
+  which scales boss stats and speeds the lane-stream and boss-cycle timers. Ported as
+  the run's clock-driven difficulty ramp, owned by waves and run-state.
+- Extreme level is confirmed as a chat-set integer (`-extreme NN`, two digits, mapped to
+  1–99 in this copy; `STRING 953` describes 1–999), changeable once per run, and it feeds
+  the boss stat formula (× (25 + 25 × level)). This matches the strings' claim that it is
+  only settable while "game level 1" holds — the level ladder is what closes the window.
 - Ability tier schedule (ultimate at hero level 10, bonus skill at 20, four tiers of four
   levels) comes from 2.22-era guide text — **unconfirmed for 3.34**; probe: hero unit
   records in the custom-unit blob and the `[A000]` ability records for level fields.

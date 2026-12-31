@@ -46,10 +46,14 @@ the paths that already hand out XP, gold and loot. Feed the event gates with cou
   choice, not a ported fact.
 - Boss kills drop named items at the corpse (`Boss_Dies` creates an item at the dying
   unit).
-- **Unconfirmed:** whether gold from a creep goes only to the killer or to every seat
-  (WC3-era sharing rules vary); whether frenzy and event kills count toward the 2,000/80
-  gates. Probe: the gold-grant and counter-increment calls inside the `*_Dies` trigger
-  bodies of the extracted `war3map.j`.
+- **Kill gold is never redistributed by script** (confirmed: no gold-grant calls anywhere
+  in `war3map.j`) — the map leans on WC3 per-unit bounties, so the last hitter keeps it.
+  Our party-shared grant is a deliberate substitution, recorded in the Contract.
+- **Wave rewards go to every living, in-play hero** regardless of who killed what: each
+  wave hands all eight seats a temporary speed-bonus item (confirmed).
+- **Unconfirmed:** whether frenzy and event kills count toward the 2,000/80 gates — the
+  counters increment only inside the `*_Dies` bodies that own them. Probe: those bodies
+  in the extracted `war3map.j`.
 
 ## Acceptance probes
 

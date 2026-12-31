@@ -58,9 +58,15 @@ the final wave, and restart.
   all-image fights; Spirit Beast; Frost Infernal.
 - Easy mode with 100,000 gold and single-player auto-easy (`STRING 962`) — confirmed in the
   map text; ported as mode settings, not a separate ladder.
-- **Unconfirmed:** victory presentation and the flow after the final wave (`Archimonde_Dies`,
-  `Boss1_Exit`, `Amageddon_*` bodies), and what "paused" forbids exactly. Probe: those
-  trigger bodies in `war3map.j`.
+- **Final wave flow (confirmed from the script):** after two scripted boss deaths the
+  engine destroys every wave trigger, gives the castle an unkillable ability, runs a
+  60-second "Final Wave:" countdown, pauses all units, clears hero buffs and resets
+  cooldowns, teleports all eight heroes to a final-arena rect, and fades to a cinematic —
+  the final battle proper. Re-cut as: the conductor stops the schedule, restores the
+  hub, and moves the party to a final-battle scene.
+- **Unconfirmed:** the final battle's resolution and victory presentation
+  (`Archimonde_Dies`, `Boss1_Exit`, `Amageddon_*` bodies), and what "paused" forbids
+  exactly. Probe: those trigger bodies in `war3map.j`.
 
 ## Acceptance probes
 
