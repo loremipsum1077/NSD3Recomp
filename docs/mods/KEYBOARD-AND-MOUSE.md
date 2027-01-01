@@ -13,7 +13,9 @@ old key. The last two rows, **Move Camera Closer** (= and keypad +) and **Move C
 keypad -), zoom the camera closer to or further from the hero while held (issue #414); the
 mouse wheel zooms too while playing, with or without Use the mouse. **Use the mouse** is the Mouse setting; then the left, right, middle and two side
 buttons each walk toward the pointer, do nothing, or hold a controller button in a game (a
-left click on a menu still clicks it). **Hide Mouse Pointer** (setting `hide_cursor`, issue
+left click on a menu still clicks it). While you play with the keyboard and mouse, skills aim at the
+pointer and take the enemy under it first (issue #588); with a controller, or while the hero walks with
+no enemy under the pointer, they aim as the console does. **Hide Mouse Pointer** (setting `hide_cursor`, issue
 #399; on by default) hides the mouse pointer over the game's window once you press a button or move a
 stick on a controller, and shows it again as soon as the mouse moves or clicks (the F10
 overlay menu always shows it); it works with or without Use the mouse.
@@ -28,14 +30,14 @@ keyboard and mouse the way the PC game does, and the HUD names the keys. It assu
 controller: while it is on, the HUD stays PC-style whatever a controller does.
 
 - Hold the left button on an enemy or the right button over the world to repeat a
-  skill or channel it. Release to stop. Opening F10 cancels the hold. Skills that
+  skill or channel it. Release to stop. A held attack moves to another enemy when you point at it. Opening F10 cancels the hold. Skills that
   require a fresh press still follow the game’s rules.
 - Keys: **1** to **4** use the skills in the Skill 2 to Skill 5 slots, **Q** drinks a potion,
   **T** Town Portal, **Left Shift** target lock, **I** or **C** the inventory, **Tab** or
   **M** the map (M stays the Map Overlay's key while that mod is on), and **Escape** opens the
   game menu while playing, skips a conversation (even if a row has Escape), and closes the open
-  screen, vendor window or map otherwise. Skills aim at the pointer: the hero turns to face it, an enemy near that way is
-  taken first, and a skill aimed at the ground lands on the pointer (as far as the skill
+  screen, vendor window or map otherwise. Skills aim at the pointer: the hero turns to face it, the enemy under it is
+  taken first, then one near that way, and a skill aimed at the ground lands on the pointer (as far as the skill
   reaches). If
   Mods: Controls moves a skill, the potion, portal or lock to another button, the key
   follows. The rows for B, X, Y, L, R, ZL, ZR, Inventory, Pause Menu and the right stick start

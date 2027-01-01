@@ -12,6 +12,8 @@
 #include "ConsoleTargeting.h"
 float D3ModMouseAimDistance(int nControllerIndex) __attribute__((weak));  // src/mods/mouse.cpp
 bool D3ModMouseCasting() __attribute__((weak));  // src/mods/mouse.cpp
+bool D3ModMouseAims(int nControllerIndex) __attribute__((weak));  // src/mods/mouse.cpp
+ACDID D3ModMouseTarget(int nControllerIndex) __attribute__((weak));  // src/mods/mouse.cpp
 @@ end
 
 @@ patch mod
@@ -30,4 +32,55 @@ bool D3ModMouseCasting() __attribute__((weak));  // src/mods/mouse.cpp
         }
         else
         vOffset *= Math::Max(1.0f, flAdjustment);
+@@ end
+
+# Issue 588: with a stick, the console keeps a primary skill on the monster it first hit (the
+# "persistent" lock, and the "sticky" one of sweeping beams) until the hero walks or the stick
+# tilts another way (CPlayerInput.cpp's sPlayerLeftStick). Aiming with the pointer leaves the stick
+# alone, so every skill went to that monster until it died, wherever the pointer was. While the
+# pointer aims, those two locks are let go, and the enemy under the pointer is taken before the
+# nearest one in the cone. The Target lock button's own lock stays.
+@@ patch mod
+@@ find
+    if (bCheckForTargets)
+    {
+        const ActorCommonData * ptACDLockedTarget
+@@ replace
+    if (bCheckForTargets && D3ModMouseAims && D3ModMouseTarget && D3ModMouseAims(ptPlayer->nControllerIndex))
+    {
+        ConsoleTargetComponent & tD3ModTargets = const_cast<Player *>(ptPlayer)->tTargetComponent;
+        const ConsoleTargetComponent::TargetLockType eD3ModLock = tD3ModTargets.GetLockedTargetType();
+        if (eD3ModLock == ConsoleTargetComponent::TARGETLOCK_PERSISTENT || eD3ModLock == ConsoleTargetComponent::TARGETLOCK_STICKY)
+        {
+            tD3ModTargets.ClearLockedTarget();
+        }
+        const ActorCommonData * ptD3ModPointed = ACDTryToGet(D3ModMouseTarget(ptPlayer->nControllerIndex));
+        const RActor * ptD3ModRActor = ptD3ModPointed ? RActorTryToGet((RActorID)ptD3ModPointed->idOwner) : NULL;
+        if (ptD3ModRActor && !(ptD3ModRActor->dwVisibilityFlags & (1 << RACTOR_NOT_IN_LOS_BIT)) && !bInAimMode &&
+            !tD3ModTargets.ResolveLockedTarget() && !bTargetsNecroCorpsesOnly && PowerAutoTargets(pdefPower, ptPlayer))
+        {
+            // As far as the skill looks for targets itself (GetHostileTargetFromList).
+            TargetingInformationInput tD3ModInput(ptPlayer, pdefPower, TARGETING_PRIMARY);
+            TargetingInformationOutput tD3ModOutput;
+            GetTargetingInformation(tD3ModInput, tD3ModOutput);
+            const float flD3ModReach = ptD3ModPointed->GetCollSettings().GetCyl().wdRadius +
+                                       Math::Max(tD3ModOutput.flSearchRadius, tD3ModOutput.flControllerAutoTargetingCloseRange);
+            Target tD3ModTarget;
+            tD3ModTarget.InitializeFromACD(ptD3ModPointed->id, FALSE, FALSE);
+            if (Vector3D::DistanceSquared(ptD3ModPointed->GetPlace().wp, tACDPlayer.GetPlace().wp) <= flD3ModReach * flD3ModReach &&
+                PowerCanTarget(pdefPower, tACDPlayer.id, &tD3ModTarget))
+            {
+                TargetSetToActor(ptPlayer, *ptD3ModPointed, tResolvedClick.tTarget, pdefPower);
+                tResolvedClick.snoPower = snoPowerToTry;
+                tResolvedClick.idRActor = (RActorID)ptD3ModPointed->idOwner;
+                tD3ModTargets.SetLastTarget(ptD3ModPointed->id, FALSE);
+                return;
+            }
+        }
+    }
+
+
+    if (bCheckForTargets)
+    {
+        const ActorCommonData * ptACDLockedTarget
 @@ end
