@@ -693,5 +693,53 @@ int main(int argc, char ** argv)
             failed += !ok;
         }
     }
+    // HDR output round the game's colour correction, which keeps its result under white: the light past
+    // it is taken off the scene first and given back after, hue kept, and the rest is left alone.
+    {
+        const int hw = 64, hh = 16;
+        const float colour[4][3] = {{0.2f, 0.5f, 0.1f}, {1, 1, 1}, {4, 2, 1}, {0.5f, 0, 20}};
+        Buf halves = MakeBuf((size_t)hw * hh * 8), held = MakeBuf((size_t)hw * hh * 8), back = MakeBuf((size_t)hw * hh * 8);
+        auto toHalf = [](float f) {
+            int e = 0;
+            const float m = frexpf(f, &e);
+            return (uint16_t)(f <= 0 ? 0 : ((e + 14) << 10) + (int)((m * 2 - 1) * 1024));
+        };
+        auto fromHalf = [](uint16_t v) { return v >> 10 ? ldexpf(1 + (v & 1023) / 1024.0f, (v >> 10) - 15) : ldexpf((v & 1023) / 1024.0f, -14); };
+        for (int i = 0; i < hw * hh; i++)
+        {
+            uint16_t * q = reinterpret_cast<uint16_t *>(halves.mapped) + i * 4;
+            for (int ch = 0; ch < 3; ch++) q[ch] = toHalf(colour[i % hw * 4 / hw][ch]);
+            q[3] = 0x3c00;
+        }
+        Img picture = MakeImg(VK_FORMAT_R16G16B16A16_SFLOAT, hw, hh, colorUse, VK_IMAGE_ASPECT_COLOR_BIT);
+        const d3post::Source scene = {picture.image, picture.view, picture.format, hw, hh};
+        VkBufferImageCopy c = {};
+        c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        c.imageExtent = {(uint32_t)hw, (uint32_t)hh, 1};
+        BeginCb();
+        Layout(picture.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+        vkCmdCopyBufferToImage(cb, halves.buffer, picture.image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+        Layout(picture.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+        bool ok = d3post::HoldLight(cb, scene, picture.view, hw, hh);
+        Layout(picture.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+        vkCmdCopyImageToBuffer(cb, picture.image, VK_IMAGE_LAYOUT_GENERAL, held.buffer, 1, &c);
+        ok = d3post::GiveLightBack(cb, scene, picture.view, hw, hh) && ok;
+        Layout(picture.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+        vkCmdCopyImageToBuffer(cb, picture.image, VK_IMAGE_LAYOUT_GENERAL, back.buffer, 1, &c);
+        SubmitCb();
+        for (int s = 0; s < 4; s++)
+        {
+            const int at = (hh / 2 * hw + hw * s / 4 + hw / 8) * 4;
+            const float over = fmaxf(1, fmaxf(colour[s][0], fmaxf(colour[s][1], colour[s][2])));
+            for (int ch = 0; ch < 3; ch++)
+            {
+                const float under = fromHalf(reinterpret_cast<const uint16_t *>(held.mapped)[at + ch]);
+                const float again = fromHalf(reinterpret_cast<const uint16_t *>(back.mapped)[at + ch]);
+                ok = ok && fabsf(under - colour[s][ch] / over) < 0.002f && fabsf(again - colour[s][ch]) <= 0.002f * over;
+            }
+        }
+        printf("18-hold: light past white held and given back%s\n", ok ? " ok" : " FAILED");
+        failed += !ok;
+    }
     return failed ? 1 : 0;
 }

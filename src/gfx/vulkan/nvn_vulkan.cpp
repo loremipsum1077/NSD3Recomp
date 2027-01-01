@@ -35,6 +35,7 @@
 #include "record_list.h"
 #include "vk_fsr3.h"
 #include "vk_post.h"
+#include "spirv_clamp.h"
 
 #define VK_NO_PROTOTYPES
 #include <filesystem>
@@ -344,6 +345,7 @@ struct Image {
     Image * msaa = nullptr;
     int msaaSamples = 1;
     bool msaaFresh = false;
+    bool window = false;                        // the game's window, 16-bit for HDR output (WindowBuilderSetTextures)
     bool stencilOne = false;                    // a pass with one sample drew through its stencil since the stencil's clear
 };
 
@@ -1948,6 +1950,7 @@ void WindowBuilderSetTextures(WindowDesc * b, int count, TextureState * const * 
                                  false, plain, true);
         if (wide)
         {
+            wide->window = true;
             Cur().dying.push_back(t->image);
             t->image = wide;
         }
@@ -2339,8 +2342,14 @@ struct Shader {
     // Its pipeline library (g_gpl, ShaderLibrary): the shader compiled on its own; a vertex
     // shader's second one draws lines instead of filled triangles.
     std::mutex libLock;
-    VkPipeline lib[2] = {};
-    bool libTried[2] = {};
+    VkPipeline lib[3] = {};
+    bool libTried[3] = {};
+    // With HDR output, a fragment shader's code, and it with its colour kept in range for drawing into
+    // the window without and with blending (made when first needed, ClampedModule); a fragment shader's
+    // second and third libraries are of those.
+    uint32_t * code = nullptr;
+    size_t codeWords = 0;
+    VkShaderModule clamped[2] = {};
 };
 
 std::unordered_map<uint64_t, Shader *> g_shaders;   // null when there is no translation
@@ -2528,8 +2537,48 @@ Shader * MakeShader(std::vector<char> & spv, const std::vector<char> & meta, uin
         delete s;
         return nullptr;
     }
+    if (stage == 1 && g_hdrWanted)
+    {
+        s->code = static_cast<uint32_t *>(d3_host_malloc(spv.size()));      // (not on the game's small heap)
+        if (s->code)
+        {
+            memcpy(s->code, spv.data(), spv.size());
+            s->codeWords = spv.size() / 4;
+        }
+    }
     MakeSetLayout(s);
     return s;
+}
+
+// A fragment shader for drawing into the 16-bit window of HDR output (spirv_clamp.h). Blending (the
+// HUD), its colour and alpha stay between 0 and 1, as the 8-bit window kept them; without (the 3D
+// picture's copy), light past white stays, but none goes below 0. The shader itself if that fails.
+VkShaderModule ClampedModule(Shader * s, int blending)
+{
+    static std::mutex lock;
+    std::lock_guard<std::mutex> hold(lock);
+    VkShaderModule & made = s->clamped[blending];
+    if (made || !s->code)
+    {
+        return made ? made : s->module;
+    }
+    std::vector<uint32_t> code;
+    if (ClampFragmentOutput(s->code, s->codeWords, blending ? 1.0f : 64.0f, code))
+    {
+        VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        ci.codeSize = code.size() * 4;
+        ci.pCode = code.data();
+        if (vkCreateShaderModule(g_device, &ci, nullptr, &made) != VK_SUCCESS)
+        {
+            made = VK_NULL_HANDLE;
+        }
+    }
+    if (!made)
+    {
+        fprintf(stderr, "vulkan: HDR: the colour of fs %016llx is not clamped\n", static_cast<unsigned long long>(s->hash));
+        made = s->module;
+    }
+    return made;
 }
 
 // Keeps a shader just loaded in its map, unless another thread loaded the same one meanwhile.
@@ -2542,6 +2591,7 @@ Shader * Remember(std::unordered_map<uint64_t, Shader *> & map, uint64_t hash, S
         if (s)
         {
             vkDestroyShaderModule(g_device, s->module, nullptr);
+            d3_host_free(s->code);
             delete s;       // (its set layout stays: this is rare)
         }
         return known->second;
@@ -3058,7 +3108,7 @@ struct PipelineKey {
     AttribState attribs[16];
     int32_t strides[16];
     BlendDesc blend;
-    uint32_t blendEnable, mask;
+    uint32_t blendEnable, mask;         // blendEnable bit 1: HDR output's window (ClampedModule)
     uint32_t colorFormat, depthFormat;
     uint32_t topology, polygonMode;
     uint32_t samples;
@@ -3172,6 +3222,10 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
     }
     key.blend = g_draw.blend;
     key.blendEnable = g_draw.color.blendEnable & 1;
+    if (color && color->window)
+    {
+        key.blendEnable |= 2;
+    }
     key.mask = g_draw.mask.mask & 15;
     key.colorFormat = color && color->attachView ? color->format : 0;
     key.depthFormat = depth && depth->attachView ? depth->format : 0;
@@ -3278,7 +3332,7 @@ struct PipelineParts {
         raster.polygonMode = key.polygonMode ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL;
         raster.lineWidth = 1.0f;
         multisample.rasterizationSamples = static_cast<VkSampleCountFlagBits>(key.samples ? key.samples : 1);
-        attachment.blendEnable = key.blendEnable ? VK_TRUE : VK_FALSE;
+        attachment.blendEnable = key.blendEnable & 1 ? VK_TRUE : VK_FALSE;
         attachment.srcColorBlendFactor = BlendFactor(key.blend.srcColor);
         attachment.dstColorBlendFactor = BlendFactor(key.blend.dstColor);
         attachment.srcAlphaBlendFactor = BlendFactor(key.blend.srcAlpha);
@@ -3388,7 +3442,8 @@ VkResult MakeLibrary(VkGraphicsPipelineCreateInfo & gp, VkGraphicsPipelineLibrar
 }
 
 // A shader's library: its vertex shader with the rasterizer's settings (variant 1 draws lines),
-// or its fragment shader with the depth and stencil tests (all dynamic). Made once.
+// or its fragment shader with the depth and stencil tests (all dynamic; variants 1 and
+// 2 are its ClampedModules). Made once.
 VkPipeline ShaderLibrary(Shader * s, int variant, bool timed)
 {
     std::lock_guard<std::mutex> lock(s->libLock);
@@ -3400,7 +3455,7 @@ VkPipeline ShaderLibrary(Shader * s, int variant, bool timed)
     const auto began = std::chrono::steady_clock::now();
     VkPipelineShaderStageCreateInfo stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
     stage.stage = s->stage ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT;
-    stage.module = s->module;
+    stage.module = s->stage && variant ? ClampedModule(s, variant - 1) : s->module;
     stage.pName = "main";
     PipelineKey key;
     memset(&key, 0, sizeof key);
@@ -3482,7 +3537,7 @@ bool Libraries(const PipelineKey & key, const VkVertexInputBindingDescription * 
         out.all[3] = outLib->second;
     }
     out.all[1] = ShaderLibrary(key.vertex, key.polygonMode ? 1 : 0, false);
-    out.all[2] = ShaderLibrary(key.fragment, 0, false);
+    out.all[2] = ShaderLibrary(key.fragment, key.blendEnable & 2 ? 1 + (key.blendEnable & 1) : 0, false);
     return out.all[0] && out.all[1] && out.all[2] && out.all[3];
 }
 
@@ -3649,7 +3704,7 @@ Pipeline * MakePipelineFor(const PipelineKey & key, bool ahead)
     stages[0].module = vs->module;
     stages[0].pName = "main";
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    stages[1].module = fs->module;
+    stages[1].module = key.blendEnable & 2 ? ClampedModule(fs, key.blendEnable & 1) : fs->module;
     stages[1].pName = "main";
     PipelineParts parts(key, binds, nBinds, attrs, nAttrs);
     VkGraphicsPipelineCreateInfo gp = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
@@ -6749,6 +6804,52 @@ extern "C" void d3_tone_map(const void * tone)
     {
         color->msaaFresh = false;
     }
+}
+
+// HDR output: round the game's bloom and colour correction (src/mods/light_shadows.cpp D3ModHoldLight,
+// PostFX.cpp), which keep their result under white. `phase` 0 before them, with their source the
+// target set, 1 after them, with their result set, 2 then with their source, when that is another
+// picture. Nothing while the window isn't HDR. Returns 1 when the light is held.
+extern "C" int d3_hold_light(const void * tone, int phase)
+{
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    static bool s_held;
+    static Image * s_source;
+    static VkImage s_done;
+    Image * color = ImageOf(g_color);
+    if (phase == 0)
+    {
+        s_held = false;
+    }
+    if (!g_post || !g_hdrOn || !tone || !color || !color->attachView || color->format != VK_FORMAT_R16G16B16A16_SFLOAT ||
+        (phase != 0 && !s_held))
+    {
+        return 0;
+    }
+    if (phase == 2 && (color != s_source || color->image == s_done))
+    {
+        return 0;
+    }
+    struct Tone { int width, height; float knee; };
+    const Tone & t = *static_cast<const Tone *>(tone);
+    const bool msaa = MsaaCurrent(color) && color->msaa->attachView;
+    FlushClears();
+    const d3post::Source scene = {color->image, color->attachView, color->format, color->width, color->height};
+    Checkpoint(FrameCmd(), phase ? "the light given back" : "the light held");
+    const bool done = (phase ? d3post::GiveLightBack : d3post::HoldLight)(
+        FrameCmd(), scene, color->attachView, t.width, t.height, msaa ? color->msaa->attachView : VK_NULL_HANDLE,
+        msaa ? static_cast<VkSampleCountFlagBits>(color->msaaSamples) : VK_SAMPLE_COUNT_1_BIT);
+    if (done && !msaa)
+    {
+        color->msaaFresh = false;
+    }
+    if (phase == 0)
+    {
+        s_held = done;
+        s_source = color;
+    }
+    s_done = color->image;
+    return done ? 1 : 0;
 }
 
 extern "C" void d3_light_fog(const void * fog)

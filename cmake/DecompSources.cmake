@@ -411,6 +411,15 @@ d3_patch_source("X/Client/PostFX.cpp"
     --replace "    snoFXAASource = tRWindow.GetDefaultColorTarget()$<SEMICOLON>"
               "    snoFXAASource = tRWindow.GetDefaultColorTarget()$<SEMICOLON> { bool D3ModFsr3Active()$<SEMICOLON> if (!d3_mod_on(\"fxaa\") || D3ModFsr3Active()) return snoFXAASource$<SEMICOLON> }")
 
+# HDR output (setting hdr_output): the light past white is kept aside while the game's bloom and
+# colour correction run, which cut it off (src/mods/light_shadows.cpp D3ModHoldLight).
+# Kind: mod.
+d3_patch_source("X/Client/PostFX.cpp"
+    --replace "                PostFXTonemap(tRWindow, rectViewport, snoDest, snoSource)$<SEMICOLON>"
+              "                { void D3ModHoldLight(RWindow &, const IRect2D &, SNO, SNO, bool)$<SEMICOLON> D3ModHoldLight(tRWindow, rectViewport, snoSource, snoDest, true)$<SEMICOLON> PostFXTonemap(tRWindow, rectViewport, snoDest, snoSource)$<SEMICOLON> D3ModHoldLight(tRWindow, rectViewport, snoSource, snoDest, false)$<SEMICOLON> }"
+    --replace "                PostFXCombinedBloomAndTonemap(tRWindow, rectViewport, snoSource, snoDest)$<SEMICOLON>"
+              "                { void D3ModHoldLight(RWindow &, const IRect2D &, SNO, SNO, bool)$<SEMICOLON> D3ModHoldLight(tRWindow, rectViewport, snoSource, snoDest, true)$<SEMICOLON> PostFXCombinedBloomAndTonemap(tRWindow, rectViewport, snoSource, snoDest)$<SEMICOLON> D3ModHoldLight(tRWindow, rectViewport, snoSource, snoDest, false)$<SEMICOLON> }")
+
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/fsr3.cpp")
 
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/dynamic_res.cpp")
