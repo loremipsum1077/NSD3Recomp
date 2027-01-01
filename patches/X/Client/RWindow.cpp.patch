@@ -1,6 +1,6 @@
 # Patches to the decomp's src/X/Client/RWindow.cpp (docs/PATCHES.md).
 
-# hdr (setting, at the next start, off unless set): the scene's colour buffers (the back buffer
+# hdr (setting, at the next start, off unless set; HDR output, hdr_output, needs it too): the scene's colour buffers (the back buffer
 # the world is drawn into and the screen-sized copies made from it) are 16-bit float instead of
 # 8 bits a channel: no banding in dark rooms and fog, and light that adds up past white is kept
 # for the tone map (CGame.cpp.patch D3ModToneMap) instead of clipping. Small buffers that set a
@@ -9,5 +9,5 @@
 @@ find
     TextureFormat eDefaultColorFormat = TEXTUREFORMAT_ARGB8888;
 @@ replace
-    TextureFormat eDefaultColorFormat = d3_mod_start_int("hdr", 0) > 0 ? TEXTUREFORMAT_A16B16G16R16F : TEXTUREFORMAT_ARGB8888;
+    TextureFormat eDefaultColorFormat = d3_mod_start_int("hdr", 0) > 0 || d3_mod_start_int("hdr_output", 0) > 0 ? TEXTUREFORMAT_A16B16G16R16F : TEXTUREFORMAT_ARGB8888;
 @@ end

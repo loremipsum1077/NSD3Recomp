@@ -145,7 +145,7 @@ include(cmake/DecompSources.cmake)
 set(_platform_globs
     src/nn/*.c src/nn/*.cpp src/gfx/*.c src/gfx/*.cpp
     src/libc/*.c src/replace/*.c src/host/unimplemented.c src/host/crash.c src/host/window.cpp src/host/controller_slots.cpp src/host/keys.cpp src/host/audio.cpp
-    src/host/mod_settings.cpp src/host/startup.cpp src/host/frame_log.cpp src/host/game_clock.cpp src/host/game_pause.cpp src/host/hitch.cpp src/host/pack.cpp src/host/restart.cpp src/host/tommath_cutoffs.c src/host/touch.cpp src/host/zar.cpp src/host/discord.cpp
+    src/host/mod_settings.cpp src/host/startup.cpp src/host/hdr_display.cpp src/host/frame_log.cpp src/host/game_clock.cpp src/host/game_pause.cpp src/host/hitch.cpp src/host/pack.cpp src/host/restart.cpp src/host/tommath_cutoffs.c src/host/touch.cpp src/host/zar.cpp src/host/discord.cpp
     src/gfx/*.mm src/host/android.cpp)
 list(TRANSFORM _platform_globs PREPEND "${D3_GLOB_SOURCE_DIR}/")
 file(GLOB_RECURSE D3_PLATFORM_SOURCES CONFIGURE_DEPENDS ${_platform_globs})

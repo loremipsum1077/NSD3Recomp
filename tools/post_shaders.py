@@ -22,7 +22,8 @@ SHADERS = (("post.vert", "kPostVertexSpirv"), ("easu.frag", "kEasuSpirv"), ("rca
            ("shadowblend.frag", "kShadowBlendSpirv"),
            ("emit.frag", "kEmitSpirv"), ("blur.frag", "kBlurSpirv"), ("glow.frag", "kGlowSpirv"), ("fog.frag", "kFogSpirv"),
            ("strobe.frag", "kStrobeSpirv"), ("strobeapply.frag", "kStrobeApplySpirv"), ("tone.frag", "kToneSpirv"), ("gi.frag", "kGiSpirv"),
-           ("giblur.frag", "kGiBlurSpirv"), ("giapply.frag", "kGiApplySpirv"), ("gidrawn.frag", "kGiDrawnSpirv"))
+           ("giblur.frag", "kGiBlurSpirv"), ("giapply.frag", "kGiApplySpirv"), ("gidrawn.frag", "kGiDrawnSpirv"),
+           ("hdr.frag", "kHdrSpirv"))
 
 
 def find_compiler():

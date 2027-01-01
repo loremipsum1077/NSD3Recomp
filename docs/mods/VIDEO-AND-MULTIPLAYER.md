@@ -154,6 +154,16 @@ upscaling; on Windows and Linux (Vulkan) FSR 1 upscaling and RCAS sharpening.
     the screen and the HUD, a tone map (`post/tone.frag`, `CGame.cpp.patch` D3ModToneMap) leaves
     everything up to 0.8 as it was and eases brighter pixels' brightest channel towards white,
     keeping their hue, so bright effects keep their colour and detail instead of clipping.
+  - `hdr_output` (HDR output, at the next start, off unless set; Vulkan on Windows and Linux): a
+    window the monitor shows in HDR, HDR10 or else scRGB (`D3_HDR_SCRGB=1` tries scRGB first). The
+    scene is drawn as with `hdr`, but the tone map eases light towards the monitor's peak instead of
+    white, the game's window textures are 16-bit float so that it is kept, and the HUD is drawn over
+    it as always, its white at the white level. Sharpening, the filters and our overlays work on the
+    same frame; `post/hdr.frag` turns it into what the window takes at the end. `hdr_peak` and
+    `hdr_paper` are the brightest light and white in nits; unset or 0 asks Windows
+    (`src/host/hdr_display.cpp`: what the monitor reports, and the SDR content brightness slider,
+    read when the game starts, moves to another monitor or HDR is switched), otherwise 1000 and 200.
+    While the monitor's HDR is off in Windows the window is an ordinary one, and it follows when HDR is switched.
   - `light_fog` (Light fog, 0 to 2, off unless set; 0.5 subtle, 1 normal, 2 thick): the air round
     torches, lanterns, candles and other lights near the hero glows softly in their colour, like a
     dusty or smoky room. Uses the same lights as the light shadows (the four brightest within 90

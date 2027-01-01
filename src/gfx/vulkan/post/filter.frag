@@ -100,6 +100,9 @@ void main()
         c.r = texture(picture, uv + off).r;
         c.b = texture(picture, uv - off).b;
     }
+    // Light past white (HDR output only): the filters work on 0 to 1 and it is put back at the end.
+    float over = max(1.0, max(c.r, max(c.g, c.b)));
+    c /= over;
     bool useDepth = p.c.x > 0.0 || p.c.y > 0.0 || p.c.z > 0.0;
     float d = useDepth ? depthat(uv) : 1.0;
     if (p.c.x > 0.0)
@@ -160,5 +163,5 @@ void main()
         c = colorblind(c, int(p.d.x));
         if (p.d.y > 0.0) c = pow(c, vec3(2.2));
     }
-    result = vec4(clamp(c, 0.0, 1.0), 1.0);
+    result = vec4(clamp(c, 0.0, 1.0) * over, 1.0);
 }

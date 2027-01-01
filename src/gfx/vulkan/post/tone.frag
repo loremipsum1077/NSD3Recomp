@@ -4,8 +4,10 @@
 // `knee` nothing changes; above it, each pixel's brightest channel is eased towards white along a
 // curve that never quite reaches it, keeping the pixel's hue, so a bright fire keeps its colour and
 // its detail instead of clipping to a flat yellow-white. Drawn from a copy of the scene (`source`)
-// back over it. Metal's is tone_fragment in src/gfx/metal/nvn_metal.mm; keep the two in step.
-// size: the 3D picture's width and height, knee, unused.
+// back over it. With HDR output (setting hdr_output) it eases towards `ceiling` instead, the monitor's
+// peak brightness, and brighter light is left past white for hdr.frag. Metal's is tone_fragment in
+// src/gfx/metal/nvn_metal.mm, always under white; keep the two in step.
+// size: the 3D picture's width and height, knee, ceiling (1: white).
 layout(push_constant) uniform Constants { vec4 size; } p;
 layout(set = 0, binding = 0) uniform sampler2D source;
 layout(location = 0) out vec4 result;
@@ -18,7 +20,7 @@ void main()
     float knee = p.size.z;
     if (m > knee)
     {
-        float room = 1.0 - knee;
+        float room = p.size.w - knee;
         float eased = knee + room * (1.0 - exp(-(m - knee) / room));
         rgb *= eased / m;
     }

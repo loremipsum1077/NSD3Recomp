@@ -241,6 +241,12 @@ static const char * const kD3ModVideoRows[][3] = {
      "Fire, lightning and other spell effects light up the ground, walls and monsters round them."},
     {"HDR colour", "set* hdr 0=off|1=on",
      "Draws the world in 16-bit colour: smoother dark rooms and fog, and bright fire and spells keep their colour instead of turning flat white. Takes effect at the next start."},
+    {"HDR output", "set* hdr_output 0=off|1=on",
+     "For HDR monitors: fire, spells and other bright light shine brighter than white. Turn HDR on in your system's display settings first. Takes effect at the next start."},
+    {"HDR peak brightness", "set hdr_peak 0=Auto|400=400 nits|600=600 nits|800=800 nits|1000=1000 nits|1500=1500 nits|2000=2000 nits|4000=4000 nits",
+     "With HDR output: the brightest your monitor can show. Auto asks Windows."},
+    {"HDR white level", "set hdr_paper 0=Auto|80=80 nits|100=100 nits|150=150 nits|200=200 nits|250=250 nits|300=300 nits|400=400 nits",
+     "With HDR output: how bright menus, text and ordinary white are. Auto follows Windows' SDR content brightness."},
     {"Light fog", "set light_fog 0=off|0.5=subtle|1=normal|2=thick",
      "The air round torches, lanterns and candles glows softly in their colour, like a dusty or smoky room."},
     {"Button prompts", "set* controller_icons Auto|Switch|Xbox|PlayStation",
@@ -939,7 +945,7 @@ static const char * const kD3ModGreaterMapRows[][3] = {
 // 2 MetalFX and Sharpen (src/gfx/metal/nvn_metal.mm), 4 FSR 1, RCAS sharpening and MSAA
 // (src/gfx/vulkan/nvn_vulkan.cpp), 8 temporal upscaling (the fsr3 setting: FSR 3 on Vulkan,
 // MetalFX's temporal scaler on Metal), 16 the GPU's frame time for dynamic resolution (both),
-// 32 MSAA (Metal), 64 the light shadows, 128 the spell glow, 256 the light fog, 512 HDR colour and 1024 the bounce light (src/mods/light_shadows.cpp). Headless builds draw none of them.
+// 32 MSAA (Metal), 64 the light shadows, 128 the spell glow, 256 the light fog, 512 HDR colour, 1024 the bounce light and 2048 HDR output (src/mods/light_shadows.cpp). Headless builds draw none of them.
 extern "C" __attribute__((weak)) int d3_renderer_filters(void);
 
 // The hideout is built in only with the Loose Files mod (src/mods/hideout.cpp).
@@ -1020,6 +1026,10 @@ static inline bool sRowShown(const char * szCommand)
     if (strcmp(tRow.szName, "hdr") == 0)
     {
         return (nDrawn & 512) != 0;
+    }
+    if (strncmp(tRow.szName, "hdr_", 4) == 0)
+    {
+        return (nDrawn & 2048) != 0;
     }
     if (strcmp(tRow.szName, "ssgi") == 0)
     {
