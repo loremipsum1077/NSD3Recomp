@@ -359,6 +359,20 @@ the mods page to play that specific run.
 - **Choose enchants from a list** (setting `enchant_list`; issue #599): the Mystic offers every
   property the item can have there, with the value it would get, instead of two at random, for
   three times the gold and materials. Works with or without Reworked enchanting.
+- **More than one sanctified item** (setting `many_sanctified`; issue #614): the game lets a
+  hero wear one sanctified item; with this on, as many as you like. Followers still can't wear
+  them. Off by default.
+- **Same legendary gem twice** (setting `same_gems`; issue #614): more than one of the same
+  legendary gem in the gear you wear, in one item or several. Soul shards keep the game's
+  limits. Their main effects add up (the game itself uses only the strongest), so two gems
+  of rank 50 can be much stronger than one; what a gem unlocks at rank 25 doesn't double. Off by
+  default. Esoteric Alteration, Mutilation Guard and Iceblink don't fully add up, or two could
+  block all damage of a kind or stop enemies: each further one works on what the others leave.
+  Turning it on or off changes the strength at the next change of gear or skills.
+  `D3ModSameGemsAddUp` in `src/mods/cheats.cpp`.
+  With either, what you wear when it is turned off stays on until you take it off, and the
+  host's setting counts in a game with others.
+  Both are patches in `cmake/DecompSources.cmake`.
 - **Three sockets on every item** (setting `gift_sockets`; issue #599): Ramaladni's Gift can be
   used again on an item that has sockets and adds one each time, up to three; gems stay in. On
   an item without any it gives as many as its type normally has. It goes on the same items as

@@ -1753,6 +1753,48 @@ d3_patch_source("X/Common/ActorInventory.cpp"
               "                !${_qol_NoUniqueEquip} && (gbidLinkedPowerOutter != GBID_NONE || gbidLinkedPowerInner != GBID_NONE))"
     --replace "        if (ItemIsAutoPickup(tACDItem))"
               "        if (ItemIsAutoPickup(tACDItem) || ${_qol_AutoPickupAll} || (${_qol_AutoPickup} && (ItemIsLegendary(tACDItem.hGB.gbid) || ItemIsSetItem(tACDItem.hGB.gbid))) || [&]() { bool D3ModLootAutoPickup(const ActorCommonData &, const ActorCommonData &)$<SEMICOLON> return D3ModLootAutoPickup(tACDWantingToDrop, tACDItem)$<SEMICOLON> }() || []() { bool D3ModAiHeroesDropMark()$<SEMICOLON> return D3ModAiHeroesDropMark()$<SEMICOLON> }())")
+# More than one sanctified item (setting many_sanctified) and the same legendary gem twice
+# (setting same_gems), issue 614. The game refuses both beside its unique-equipped rule, in checks
+# of their own: ACDInventoryItemAllowedInSlot for a second sanctified item, ItemCanSocketInto for
+# a gem the item or another worn one already holds, and for wearing an item whose gem is worn
+# already, ActorInventoryHasUniqueEquippedSocketablesEquipped (the last two both ask it). Soul
+# shards are unique-equipped gems too and keep every limit. In co-op the host's settings rule.
+# Gear being read back from a save passes both checks whatever the settings (sRestoreItem counts
+# itself): the game moves what it refuses there to the bag, and deletes it when the bag is full.
+# The game uses only the strongest of two equal gems; D3ModSameGemsAddUp (src/mods/cheats.cpp)
+# adds them up each time a hero's gear changes, before the passives are applied again.
+# Kind: mod.
+d3_patch_source_lines("X/Common/ActorInventory.cpp"
+    [=[    tACD.dwFlags &= ~(1 << ACD_QUEUE_INVENTORY_EQUIPMENT_OR_SKILL_CHANGED_BIT);]=]
+    [=[    tACD.dwFlags &= ~(1 << ACD_QUEUE_INVENTORY_EQUIPMENT_OR_SKILL_CHANGED_BIT); extern void D3ModSameGemsAddUp(ActorCommonData &); D3ModSameGemsAddUp(tACD);]=])
+# Kind: mod.
+d3_patch_source_lines("X/Server/SItems.cpp"
+    [=[    tACDItem.AttributesSetInt(ATTRIBUTE_JEWEL_RANK, nJewelRankNew);]=]
+    [=[    tACDItem.AttributesSetInt(ATTRIBUTE_JEWEL_RANK, nJewelRankNew); extern void D3ModSameGemUpgraded(ActorCommonData &); D3ModSameGemUpgraded(tACDOwner);]=])
+# Kind: mod.
+d3_patch_source_lines("X/Common/ActorInventory.cpp"
+    [=[    BOOL bResocketItem)
+{
+    InventorySlotType eSlot]=]
+    [=[    BOOL bResocketItem)
+{
+    extern thread_local int gnD3ModRestoringItems; struct D3Restoring { D3Restoring() { gnD3ModRestoringItems++; } ~D3Restoring() { gnD3ModRestoringItems--; } } tD3Restoring; InventorySlotType eSlot]=])
+# Kind: mod.
+d3_patch_source_lines("X/Common/ActorInventory.cpp"
+    [=[    if (sub_7100505c90(tACDItem))
+    {
+        int32 slotStart]=]
+    [=[    extern BOOL D3ModManySanctified(); if (!D3ModManySanctified() && sub_7100505c90(tACDItem))
+    {
+        int32 slotStart]=])
+# Kind: mod.
+d3_patch_source_lines("X/Common/ActorInventory.cpp"
+    [=[                if (gbidUniqueEquippedSocketables[t] == gbidSlotUniqueEquippedSocketables[s])]=]
+    [=[                extern BOOL D3ModSameGemAllowed(GBID); if (gbidUniqueEquippedSocketables[t] == gbidSlotUniqueEquippedSocketables[s] && !D3ModSameGemAllowed(gbidUniqueEquippedSocketables[t]))]=])
+# Kind: mod.
+d3_patch_source_lines("X/Common/Items.cpp"
+    [=[            if (tACDItemToSocket.hGB.gbid == gbidUniqueEquippedSocketables[s])]=]
+    [=[            extern BOOL D3ModSameGemAllowed(GBID); if (tACDItemToSocket.hGB.gbid == gbidUniqueEquippedSocketables[s] && !D3ModSameGemAllowed(tACDItemToSocket.hGB.gbid))]=])
 # Kind: port.
 d3_patch_source("${_ui}/UIConsoleInventoryFilters.cpp"
     --replace "    if (!ACDInventoryItemAllowedInThisSlotType(ptACDItem->hGB.gbid, eSlot)) return FALSE$<SEMICOLON>"

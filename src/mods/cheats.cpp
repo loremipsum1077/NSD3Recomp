@@ -1381,6 +1381,131 @@ void D3ModAltarCache(const ActorCommonData & tACD, Unk4b8080 & tCost)
     }
 }
 
+// More than one sanctified item, and the same legendary gem twice (settings many_sanctified and
+// same_gems, issue 614): whether another may be worn or socketed. Always while a save's items are
+// being put back, or turning a setting off would delete worn gear when the bag is full. Soul
+// shards, which the game counts as unique-equipped gems too, keep the game's limits.
+extern "C" BOOL sub_71004f8950(GBID gbidItem);  // X/Common/Items.cpp: a soul shard
+thread_local int gnD3ModRestoringItems = 0;     // sRestoreItem calls running (ActorInventory.cpp, patched)
+BOOL D3ModManySanctified() { return gnD3ModRestoringItems > 0 || d3_mod_on("many_sanctified"); }
+BOOL D3ModSameGemAllowed(GBID gbid)
+{
+    return (gnD3ModRestoringItems > 0 || d3_mod_on("same_gems")) && !sub_71004f8950(gbid);
+}
+
+// Gems whose strengths can't just be added, or two would stop all of a kind of damage, or stop
+// enemies for good: what is left for the gem to take away. Each further copy takes its share of
+// what the others leave. 0 for the gems that add up.
+static float SameGemRoom(GBID gbid)
+{
+    static const struct { GBID gbid; float flRoom; } s_arLimited[] = {
+        {StringToGBID("Unique_Gem_016_x1"), 1.0f},  // Esoteric Alteration: non-Physical damage taken
+        {StringToGBID("Unique_Gem_019_x1"), 1.0f},  // Mutilation Guard: melee damage taken
+        {StringToGBID("Unique_Gem_021_x1"), 0.4f},  // Iceblink: the speed its own 60% Chill leaves
+    };
+    for (const auto & t : s_arLimited)
+    {
+        if (gbid == t.gbid)
+        {
+            return t.flRoom;
+        }
+    }
+    return 0.0f;
+}
+
+// Equal gems add up (same_gems). A legendary gem's main effect is a power's strength, and the game
+// takes the largest of those a hero wears. The sum of the equal gems' strengths, set as the hero's
+// own, is then the largest. Effects a gem unlocks at a rank stay as they are, and attributes the
+// game already adds up are left alone. Called when a hero's gear changes (ActorInventory.cpp).
+void D3ModSameGemsAddUp(ActorCommonData & tACD)
+{
+    static std::map<ACDID, std::vector<FastAttribKey>> sgSet;  // what this set on each hero
+    if (!GameActiveGameCommonDataIsServer() || !ACDIsPlayer(tACD.id))
+    {
+        return;
+    }
+    auto itSet = sgSet.find(tACD.id);
+    if (itSet != sgSet.end())
+    {
+        for (const FastAttribKey & tKey : itSet->second)
+        {
+            tACD.AttributesSetFloat(tKey, 0.0f);
+        }
+        sgSet.erase(itSet);
+    }
+    if (!d3_mod_on("same_gems"))
+    {
+        return;
+    }
+    struct Gems
+    {
+        GBID gbid;
+        int nCount;
+        float flSum;
+        FastAttribKey tKey;
+        float flRoom;
+    };
+    std::vector<Gems> arGems;
+    for (int nSlot = SLOT_PLAYER_BODYSLOT_START; nSlot < SLOT_PLAYER_BODYSLOT_END; nSlot++)
+    {
+        InventoryLocation tLocation;
+        ACDInventoryLocationSet(tLocation, tACD.id, (InventorySlotType)nSlot, 0, 0);
+        ActorCommonData * ptItem = ACDTryToGet(ACDInventoryGetItemInSlot(tLocation));
+        if (!ptItem || !ptItem->HasInventory() || ptItem->AttributesGetInt(ATTRIBUTE_ITEM_EQUIPPED_BUT_DISABLED))
+        {
+            continue;
+        }
+        ACDInventoryIterateItems(*ptItem, SLOT_ITEM_SOCKETS, 0, [](ACDID idGem, InventorySlotType, void * pData)
+        {
+            std::vector<Gems> & arGems = *(std::vector<Gems> *)pData;
+            ActorCommonData * ptGem = ACDTryToGet(idGem);
+            if (!ptGem || !ItemIsUpgradeableJewel(*ptGem) || sub_71004f8950(ptGem->hGB.gbid))
+            {
+                return;
+            }
+            ScopedItemDefinitionLockR pdefGem(ptGem->hGB.gbid);
+            if (!pdefGem || pdefGem->tJewelUpgradeAttribute.eAttribute == ATTRIBUTE_NONE)
+            {
+                return;
+            }
+            const FastAttribKey tKey = MakeAttribKey(pdefGem->tJewelUpgradeAttribute.eAttribute, pdefGem->tJewelUpgradeAttribute.nParam);
+            if (KeyGetAggregationOperator(tKey) != ATTRIBUTEOP_MAX || KeyGetDataType(tKey) != ATTRIBUTEDT_FLOAT)
+            {
+                return;
+            }
+            const float flValue = ptGem->AttributesGetFloat(tKey);
+            for (Gems & t : arGems)
+            {
+                if (t.gbid == ptGem->hGB.gbid)
+                {
+                    t.nCount++;
+                    t.flSum = t.flRoom > 0.0f ? t.flRoom - (t.flRoom - t.flSum) * (t.flRoom - flValue) / t.flRoom : t.flSum + flValue;
+                    return;
+                }
+            }
+            arGems.push_back({ptGem->hGB.gbid, 1, flValue, tKey, SameGemRoom(ptGem->hGB.gbid)});
+        }, &arGems);
+    }
+    for (const Gems & t : arGems)
+    {
+        if (t.nCount > 1)
+        {
+            tACD.AttributesSetFloat(t.tKey, t.flSum);
+            sgSet[tACD.id].push_back(t.tKey);
+        }
+    }
+}
+
+// A gem was ranked up (SItemUpgradeJewel, X/Server/SItems.cpp): count the worn ones again.
+void ACDInventoryEquipmentOrSkillChanged(ActorCommonData & tACD);  // X/Common/ActorInventory.cpp
+void D3ModSameGemUpgraded(ActorCommonData & tACDOwner)
+{
+    if (d3_mod_on("same_gems"))
+    {
+        ACDInventoryEquipmentOrSkillChanged(tACDOwner);
+    }
+}
+
 // Crafted items at level 70 (setting craft_level_70, issue 494): a recipe makes its item at the
 // level it is written for, so most plans give gear a level 70 hero can't use, and such a
 // legendary never rolls ancient. This turns the item a recipe makes into a level 70 one, the
