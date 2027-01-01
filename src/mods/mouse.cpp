@@ -1002,6 +1002,28 @@ ACDID ActorAtPointer(const ActorCommonData & tHero)
     return idBest;
 }
 
+// The enemy under the pointer, looked up at most once per update.
+ACDID gidPointed = ACDID_INVALID;
+bool gbPointedKnown = false;
+
+ACDID PointedEnemy()
+{
+    if (!gbPointedKnown)
+    {
+        gbPointedKnown = true;
+        gidPointed = ACDID_INVALID;
+        Player * ptPlayer = PlayerGetFirstInGame();
+        const ActorCommonData * ptHero = ptPlayer ? ACDTryToGet(ptPlayer->idPlayerACD) : NULL;
+        const ACDID id = ptHero ? ActorAtPointer(*ptHero) : ACDID_INVALID;
+        const ActorCommonData * ptACD = id != ACDID_INVALID ? ACDTryToGet(id) : NULL;
+        if (ptACD && IsEnemy(*ptHero, *ptACD))
+        {
+            gidPointed = id;
+        }
+    }
+    return gidPointed;
+}
+
 // Tilts the stick from the hero toward a point on the screen.
 void TiltToward(const ActorCommonData & tHero, const Vector2D & vecTo)
 {
@@ -1028,7 +1050,11 @@ bool Attack(bool bPressed, uint64_t & buttons)
         return false;
     }
     ActorCommonData * ptTarget = gidTarget != ACDID_INVALID ? ACDTryToGet(gidTarget) : NULL;
-    if (bPressed || !ptTarget || !(IsEnemy(*ptHero, *ptTarget) || IsUsable(*ptHero, *ptTarget)))
+    // Held on an enemy, another one under the pointer takes its place (#588); with none there, the
+    // hero keeps attacking the first.
+    const ACDID idPointed = PointedEnemy();
+    const bool bSwitch = ptTarget && idPointed != ACDID_INVALID && idPointed != gidTarget && IsEnemy(*ptHero, *ptTarget);
+    if (bPressed || bSwitch || !ptTarget || !(IsEnemy(*ptHero, *ptTarget) || IsUsable(*ptHero, *ptTarget)))
     {
         // On the press, or once the target is gone: what is under the pointer now. While held
         // after the press, only an enemy is taken (as the PC game keeps attacking).
@@ -1151,8 +1177,9 @@ bool GoOn()
     return true;
 }
 
-// PC-style controls: the ground under the pointer, worked out once per update for the game's
-// aiming (D3ModMouseAimDirection), while the hero is played and the pointer is over the window.
+// The ground under the pointer, worked out once per update for the game's aiming
+// (D3ModMouseAimDirection), while the hero is played and the pointer is over the window: with
+// PC-style controls, or with the mouse on and the keyboard or mouse used last (#588).
 bool gbAim = false;
 int32 gnAimController = -1;
 Vector3D gwpAim(0.0f, 0.0f, 0.0f);
@@ -1160,7 +1187,7 @@ Vector3D gwpAim(0.0f, 0.0f, 0.0f);
 void UpdateAim()
 {
     gbAim = false;
-    if (!D3ModPcControlsOn() || !gbPointerSeen || !UIReady() || !InWorld())
+    if (!(D3ModPcControlsOn() || (MouseOn() && d3_input_last_keyboard())) || !gbPointerSeen || !UIReady() || !InWorld())
     {
         return;
     }
@@ -1207,7 +1234,40 @@ bool D3ModMouseChannelPoint(int controller, IVector2D & point)
     return true;
 }
 
-// For ControllerUtils.cpp's patch (PC-style controls): the world direction from the hero of the
+// For ConsoleTargeting.cpp's patch (#588): whether the player on controller nControllerIndex aims
+// with the pointer now, rather than with a stick.
+bool D3ModMouseAims(int nControllerIndex)
+{
+    return gbAim && nControllerIndex == gnAimController && d3_input_last_keyboard();
+}
+
+// And the enemy their skills go to: the one under the pointer, or else the one a held "attack"
+// button is on. ACDID_INVALID for none.
+ACDID D3ModMouseTarget(int nControllerIndex)
+{
+    if (!D3ModMouseAims(nControllerIndex))
+    {
+        return ACDID_INVALID;
+    }
+    const ACDID idPointed = PointedEnemy();
+    if (idPointed != ACDID_INVALID || gidTarget == ACDID_INVALID)
+    {
+        return idPointed;
+    }
+    for (int m = 0; m < kMouseButtons; m++)
+    {
+        if (gHeld[m] && BindOf(m) == BIND_ATTACK)
+        {
+            Player * ptPlayer = PlayerGetFirstInGame();
+            const ActorCommonData * ptHero = ptPlayer ? ACDTryToGet(ptPlayer->idPlayerACD) : NULL;
+            const ActorCommonData * ptACD = ACDTryToGet(gidTarget);
+            return ptHero && ptACD && IsEnemy(*ptHero, *ptACD) ? gidTarget : ACDID_INVALID;
+        }
+    }
+    return ACDID_INVALID;
+}
+
+// For ControllerUtils.cpp's patch: the world direction from the hero of the
 // player on controller nControllerIndex toward the ground under the pointer, so skills fired with
 // the stick let go aim there and turn the hero, as on the PC. False with the mod off, the pointer
 // off the world (a menu open) or on the hero.
@@ -1411,6 +1471,7 @@ void TraceFocusAndHighlight()
 
 void D3ModMouseUpdate()
 {
+    gbPointedKnown = false;
     TraceFocusAndHighlight();
     // The second of an item's two clicks, an update after the first (see above).
     if (gidClickAgain != GetUIIDNone() && UIReady() && UI_TestID(gidClickAgain))
@@ -1498,6 +1559,7 @@ void D3ModMouseUpdate()
             IVector2D point((int32)floorf(e.x * width), (int32)floorf(e.y * height));
             bool moved = point.x != gPoint.x || point.y != gPoint.y;
             gPoint = point;
+            gbPointedKnown = false;
             gbPointerSeen = true;
             if (e.type == D3_MOUSE_UP && e.button >= 0 && e.button < kMouseButtons)
             {
