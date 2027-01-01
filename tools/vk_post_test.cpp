@@ -609,5 +609,137 @@ int main(int argc, char ** argv)
             failed += bad != 0;
         }
     }
+    // HDR output: a 16-bit picture with steps from black to far past white, tone-mapped towards a
+    // 1000-nit monitor's peak, shown with and without FSR 1 and sharpening, and turned into HDR10 and
+    // scRGB at a white of 200 nits. The brightness of each step that comes out is read back.
+    {
+        const int hw = 320, hh = 64, steps = 8;
+        const float step[steps] = {0, 0.1f, 0.5f, 0.8f, 1.0f, 1.5f, 3.0f, 20.0f};
+        const float paper = 200, peak = 1000, ceiling = powf(peak / paper, 1 / 2.2f), knee = 0.8f;
+        Buf halves = MakeBuf((size_t)hw * hh * 8), back = MakeBuf((size_t)hw * hh * 8);
+        auto toHalf = [](float f) {
+            int e = 0;
+            const float m = frexpf(f, &e);
+            return (uint16_t)(f <= 0 ? 0 : ((e + 14) << 10) + (int)((m * 2 - 1) * 1024));
+        };
+        for (int i = 0; i < hw * hh; i++)
+        {
+            uint16_t * q = reinterpret_cast<uint16_t *>(halves.mapped) + i * 4;
+            q[0] = q[1] = q[2] = toHalf(step[i % hw * steps / hw]);
+            q[3] = 0x3c00;
+        }
+        Img picture = MakeImg(VK_FORMAT_R16G16B16A16_SFLOAT, hw, hh, colorUse, VK_IMAGE_ASPECT_COLOR_BIT);
+        Img frame = MakeImg(VK_FORMAT_R16G16B16A16_SFLOAT, hw, hh, colorUse, VK_IMAGE_ASPECT_COLOR_BIT);
+        Img windows[2] = {MakeImg(VK_FORMAT_A2B10G10R10_UNORM_PACK32, hw, hh, colorUse, VK_IMAGE_ASPECT_COLOR_BIT),
+                          MakeImg(VK_FORMAT_R16G16B16A16_SFLOAT, hw, hh, colorUse, VK_IMAGE_ASPECT_COLOR_BIT)};
+        const d3post::Source shown = {picture.image, picture.view, picture.format, hw, hh};
+        const d3post::Source whole = {frame.image, frame.view, frame.format, hw, hh};
+        VkBufferImageCopy c = {};
+        c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        c.imageExtent = {(uint32_t)hw, (uint32_t)hh, 1};
+        for (int k = 0; k < 4; k++)
+        {
+            const bool hdr10 = k % 2 == 0, sharpen = k >= 2;
+            Img & window = windows[hdr10 ? 0 : 1];
+            BeginCb();
+            Layout(picture.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+            Layout(frame.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            vkCmdCopyBufferToImage(cb, halves.buffer, picture.image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+            Layout(picture.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+            bool done = d3post::DrawToneMap(cb, shown, picture.view, hw, hh, knee, ceiling);
+            if (sharpen)
+            {
+                done = d3post::Present(cb, shown, frame.image, frame.format, 0, 0, hw, hh, false, 1.0f) && done;
+            }
+            else
+            {
+                VkImageBlit blit = {};
+                blit.srcSubresource = blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                blit.srcOffsets[1] = blit.dstOffsets[1] = {hw, hh, 1};
+                vkCmdBlitImage(cb, picture.image, VK_IMAGE_LAYOUT_GENERAL, frame.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
+                               VK_FILTER_LINEAR);
+            }
+            Layout(frame.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
+            done = d3post::ShowHdr(cb, whole, window.image, window.format, hdr10, paper, peak) && done;
+            Layout(window.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
+            vkCmdCopyImageToBuffer(cb, window.image, VK_IMAGE_LAYOUT_GENERAL, back.buffer, 1, &c);
+            SubmitCb();
+            d3post::SwapchainChanged();
+            printf("17-hdr: %s%s:", hdr10 ? "HDR10" : "scRGB", sharpen ? ", sharpened" : "");
+            bool ok = done;
+            for (int s = 0; s < steps; s++)
+            {
+                const int at = hh / 2 * hw + hw * s / steps + hw / steps / 2;
+                float nits;
+                if (hdr10)
+                {
+                    uint32_t v;
+                    memcpy(&v, back.mapped + at * 4, 4);
+                    const float e = powf((v >> 10 & 1023) / 1023.0f, 1 / 78.84375f);
+                    nits = 10000 * powf(fmaxf(e - 0.8359375f, 0) / (18.8515625f - 18.6875f * e), 1 / 0.1593017578125f);
+                }
+                else
+                {
+                    uint16_t v;
+                    memcpy(&v, back.mapped + at * 8 + 2, 2);
+                    nits = 80 * ((v >> 10) ? ldexpf(1 + (v & 1023) / 1024.0f, (v >> 10) - 15) : ldexpf((v & 1023) / 1024.0f, -14));
+                }
+                const float m = step[s] <= knee ? step[s] : knee + (ceiling - knee) * (1 - expf(-(step[s] - knee) / (ceiling - knee)));
+                const float want = powf(m, 2.2f) * paper;
+                ok = ok && fabsf(nits - want) <= 0.02f * want + 0.05f;
+                printf(" %.2f=%.1f", step[s], nits);
+            }
+            printf(ok ? " nits ok\n" : " nits FAILED\n");
+            failed += !ok;
+        }
+    }
+    // HDR output round the game's colour correction, which keeps its result under white: the light past
+    // it is taken off the scene first and given back after, hue kept, and the rest is left alone.
+    {
+        const int hw = 64, hh = 16;
+        const float colour[4][3] = {{0.2f, 0.5f, 0.1f}, {1, 1, 1}, {4, 2, 1}, {0.5f, 0, 20}};
+        Buf halves = MakeBuf((size_t)hw * hh * 8), held = MakeBuf((size_t)hw * hh * 8), back = MakeBuf((size_t)hw * hh * 8);
+        auto toHalf = [](float f) {
+            int e = 0;
+            const float m = frexpf(f, &e);
+            return (uint16_t)(f <= 0 ? 0 : ((e + 14) << 10) + (int)((m * 2 - 1) * 1024));
+        };
+        auto fromHalf = [](uint16_t v) { return v >> 10 ? ldexpf(1 + (v & 1023) / 1024.0f, (v >> 10) - 15) : ldexpf((v & 1023) / 1024.0f, -14); };
+        for (int i = 0; i < hw * hh; i++)
+        {
+            uint16_t * q = reinterpret_cast<uint16_t *>(halves.mapped) + i * 4;
+            for (int ch = 0; ch < 3; ch++) q[ch] = toHalf(colour[i % hw * 4 / hw][ch]);
+            q[3] = 0x3c00;
+        }
+        Img picture = MakeImg(VK_FORMAT_R16G16B16A16_SFLOAT, hw, hh, colorUse, VK_IMAGE_ASPECT_COLOR_BIT);
+        const d3post::Source scene = {picture.image, picture.view, picture.format, hw, hh};
+        VkBufferImageCopy c = {};
+        c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        c.imageExtent = {(uint32_t)hw, (uint32_t)hh, 1};
+        BeginCb();
+        Layout(picture.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+        vkCmdCopyBufferToImage(cb, halves.buffer, picture.image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+        Layout(picture.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+        bool ok = d3post::HoldLight(cb, scene, picture.view, hw, hh);
+        Layout(picture.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+        vkCmdCopyImageToBuffer(cb, picture.image, VK_IMAGE_LAYOUT_GENERAL, held.buffer, 1, &c);
+        ok = d3post::GiveLightBack(cb, scene, picture.view, hw, hh) && ok;
+        Layout(picture.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+        vkCmdCopyImageToBuffer(cb, picture.image, VK_IMAGE_LAYOUT_GENERAL, back.buffer, 1, &c);
+        SubmitCb();
+        for (int s = 0; s < 4; s++)
+        {
+            const int at = (hh / 2 * hw + hw * s / 4 + hw / 8) * 4;
+            const float over = fmaxf(1, fmaxf(colour[s][0], fmaxf(colour[s][1], colour[s][2])));
+            for (int ch = 0; ch < 3; ch++)
+            {
+                const float under = fromHalf(reinterpret_cast<const uint16_t *>(held.mapped)[at + ch]);
+                const float again = fromHalf(reinterpret_cast<const uint16_t *>(back.mapped)[at + ch]);
+                ok = ok && fabsf(under - colour[s][ch] / over) < 0.002f && fabsf(again - colour[s][ch]) <= 0.002f * over;
+            }
+        }
+        printf("18-hold: light past white held and given back%s\n", ok ? " ok" : " FAILED");
+        failed += !ok;
+    }
     return failed ? 1 : 0;
 }

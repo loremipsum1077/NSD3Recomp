@@ -8,7 +8,9 @@
 layout(push_constant) uniform Constants { uvec4 con; ivec4 offset; } pc;
 layout(set = 0, binding = 0) uniform sampler2D source;
 #define FSR_RCAS_F 1
-AF4 FsrRcasLoadF(ASU2 p) { return texelFetch(source, clamp(p, ivec2(0), textureSize(source, 0) - 1), 0); }
+// RCAS works on 0 to 1. Light past white (HDR output only) is taken off and put back unsharpened.
+vec4 At(ivec2 p) { return texelFetch(source, clamp(p, ivec2(0), textureSize(source, 0) - 1), 0); }
+AF4 FsrRcasLoadF(ASU2 p) { return min(At(p), vec4(1.0)); }
 void FsrRcasInputF(inout AF1 r, inout AF1 g, inout AF1 b) {}
 #include "ffx_fsr1.h"
 layout(location = 0) out vec4 result;
@@ -18,5 +20,5 @@ void main()
     AU2 gxy = AU2(ivec2(gl_FragCoord.xy) - pc.offset.xy);
     AF3 c;
     FsrRcasF(c.r, c.g, c.b, gxy, pc.con);
-    result = vec4(c, 1.0);
+    result = vec4(c + max(At(ivec2(gxy)).rgb - 1.0, vec3(0.0)), 1.0);
 }

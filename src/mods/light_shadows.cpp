@@ -19,9 +19,11 @@
 // D3_LIGHT_SHADOWS_TUNE="length thickness" changes how far a shadow reaches and how thick an
 // object is taken to be (world units; 12 and 2.5 unless set).
 #include "X/Client/Camera/Camera.h"
+#include "X/Client/Gfx/Gfx.h"
 #include "X/Client/RWindow.h"
 #include "X/Sigma/Math/Matrix.h"
 #include "X/Sigma/Math/Rect.h"
+#include "X/Sigma/RGBAColor.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -350,7 +352,8 @@ void D3ModSpellGlowCapture(RWindow & tRWindow, const IRect2D & rectRender)
 // (patches/X/Client/RWindow.cpp.patch), so light that adds up past white is kept; here, once the
 // scene and its outlines are drawn and before FXAA, the copy to the screen and the HUD
 // (CGame.cpp.patch), the renderer eases it back under white (post/tone.frag): unchanged up to the
-// knee, then each pixel's brightest channel curves towards white, hue kept. Shared with the
+// knee, then each pixel's brightest channel curves towards white, hue kept. HDR output (setting
+// hdr_output) draws the scene the same way, but curves towards the monitor's peak. Shared with the
 // renderers (keep in step).
 struct D3ToneMap
 {
@@ -361,7 +364,7 @@ extern "C" __attribute__((weak)) void d3_tone_map(const D3ToneMap * ptTone);
 
 void D3ModToneMap(RWindow & tRWindow, const IRect2D & rectRender)
 {
-    static const bool s_bOn = d3_mod_start_int("hdr", 0) > 0;
+    static const bool s_bOn = d3_mod_start_int("hdr", 0) > 0 || d3_mod_start_int("hdr_output", 0) > 0;
     if (!s_bOn || !d3_tone_map || tRWindow.GetRWindowID() != RWindowMainWindow)
     {
         return;
@@ -371,4 +374,64 @@ void D3ModToneMap(RWindow & tRWindow, const IRect2D & rectRender)
     t.height = rectRender.bottom - rectRender.top;
     t.knee = 0.8f;
     d3_tone_map(&t);
+}
+
+// HDR output: the game's bloom and colour correction (PostFX.cpp PostFXDraw) keep their result under
+// white, so the light past it is taken off their source before them (`bBefore`) and given back to
+// their result after (d3_hold_light, src/gfx/vulkan/nvn_vulkan.cpp).
+extern "C" __attribute__((weak)) int d3_hold_light(const D3ToneMap * ptTone, int nPhase);
+
+// X/Client/Gfx/Gfx.cpp, not in its header.
+void GfxGetRenderTargets(RenderTarget * ptRenderTargets);
+void GfxSetRenderTargets(const RenderTarget * ptRenderTargets);
+SNO GfxGetDepthTarget();
+void GfxSetDepthTarget(const SNO sno);
+void GfxSetRenderAndDepthTarget(const SNO snoRenderTarget, const SNO snoDepthTarget, const CubeMapFace eCubeMapFace);
+void GfxRenderClear(BOOL fClearTarget, BOOL fClearZBuffer, BOOL fClearStencilBuffer, const RGBAColor & rgbaTargetColor);
+void GfxViewportSet(const IRect2D & rectViewport);
+void GfxViewportScaleBiasGet(Vector4D & vScaleBias);
+void GfxViewportScaleBiasSet(const Vector4D & vScaleBias);
+
+void D3ModHoldLight(RWindow & tRWindow, const IRect2D & rectRender, SNO snoSource, SNO snoDest, bool bBefore)
+{
+    static const bool s_bOn = d3_mod_start_int("hdr_output", 0) > 0;
+    if (!s_bOn || !d3_hold_light || tRWindow.GetRWindowID() != RWindowMainWindow)
+    {
+        return;
+    }
+    static bool s_bHeld;
+    if (!bBefore && !s_bHeld)
+    {
+        return;
+    }
+    D3ToneMap t;
+    t.width = rectRender.right - rectRender.left;
+    t.height = rectRender.bottom - rectRender.top;
+    t.knee = 0.0f;
+    RenderTarget tTargets[2];
+    GfxGetRenderTargets(tTargets);
+    const SNO snoDepth = GfxGetDepthTarget();
+    Vector4D vScaleAndBias;
+    GfxViewportScaleBiasGet(vScaleAndBias);
+    // (A clear of nothing hands the renderer the target just set, which otherwise waits for a draw.)
+    GfxSetRenderAndDepthTarget(bBefore ? snoSource : snoDest, SNO_NONE, CUBEMAPFACE_POSX);
+    GfxRenderClear(FALSE, FALSE, FALSE, crgbaBlack);
+    if (bBefore)
+    {
+        s_bHeld = d3_hold_light(&t, 0) != 0;
+    }
+    else
+    {
+        d3_hold_light(&t, 1);
+        if (snoSource != snoDest)
+        {
+            GfxSetRenderAndDepthTarget(snoSource, SNO_NONE, CUBEMAPFACE_POSX);
+            GfxRenderClear(FALSE, FALSE, FALSE, crgbaBlack);
+            d3_hold_light(&t, 2);
+        }
+    }
+    GfxSetRenderTargets(tTargets);
+    GfxSetDepthTarget(snoDepth);
+    GfxViewportSet(rectRender);
+    GfxViewportScaleBiasSet(vScaleAndBias);
 }

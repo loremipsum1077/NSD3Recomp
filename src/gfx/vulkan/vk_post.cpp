@@ -42,7 +42,7 @@ namespace {
 D3_POST_INSTANCE(D3_POST_DECLARE)
 D3_POST_DEVICE(D3_POST_DECLARE)
 
-enum Program { kEasu, kRcas, kCopy, kAo, kFilter, kShadows, kShadowBlend, kEmit, kBlur, kGlow, kFog, kStrobe, kStrobeApply, kTone, kGi, kGiBlur, kGiApply, kGiDrawn, kPrograms };
+enum Program { kEasu, kRcas, kCopy, kAo, kFilter, kShadows, kShadowBlend, kEmit, kBlur, kGlow, kFog, kStrobe, kStrobeApply, kTone, kGi, kGiBlur, kGiApply, kGiDrawn, kHdr, kOver, kPrograms };
 enum Blend { kReplace, kMultiply, kBrighten, kAdd };   // the colour: replaced; times the pass's; plus itself times the pass's; plus the pass's
 
 bool g_started, g_failed;
@@ -79,6 +79,7 @@ Owned g_strobeState[2];     // its gain and remembered brightness, last frame's 
 int g_strobeNext;           // which of g_strobeState this frame writes
 float g_strobeLast = -1.0f; // the seconds of its last frame, or -1 to start again
 Owned g_toneCopy;   // the scene, copied for the tone map to read
+Owned g_lightCopy;  // the scene before the game's colour correction (HoldLight)
 Owned g_giDrawn;    // bounce light: the scene with its see-through layers, half size, for the next frame
 int g_giDrawnWidth, g_giDrawnHeight;   // the part of the scene it stands for; 0: none kept
 Owned g_giScene, g_gi, g_giBlur;   // bounce light: the scene copied; half-size light; blurred one way
@@ -441,6 +442,8 @@ bool Start(PFN_vkGetInstanceProcAddr getInstanceProcAddr, VkInstance instance, V
     g_fragment[kGiBlur] = Module(kGiBlurSpirv, sizeof kGiBlurSpirv);
     g_fragment[kGiApply] = Module(kGiApplySpirv, sizeof kGiApplySpirv);
     g_fragment[kGiDrawn] = Module(kGiDrawnSpirv, sizeof kGiDrawnSpirv);
+    g_fragment[kHdr] = Module(kHdrSpirv, sizeof kHdrSpirv);
+    g_fragment[kOver] = Module(kOverSpirv, sizeof kOverSpirv);
     for (VkShaderModule m : g_fragment)
     {
         if (!m)
@@ -526,6 +529,7 @@ void Stop()
     Drop(g_strobeState[0]);
     Drop(g_strobeState[1]);
     Drop(g_toneCopy);
+    Drop(g_lightCopy);
     Drop(g_giScene);
     Drop(g_gi);
     Drop(g_giBlur);
@@ -590,7 +594,9 @@ bool Present(VkCommandBuffer cb, const Source & source, VkImage target, VkFormat
     VkImageView full = source.view;
     if (easu || (bigger || w != source.width || h != source.height))
     {
-        if (!Ensure(g_scaled, VK_FORMAT_R8G8B8A8_UNORM, w, h,
+        // (HDR output's picture goes past white, which 8 bits can't hold.)
+        const VkFormat format = source.format == VK_FORMAT_R16G16B16A16_SFLOAT ? source.format : VK_FORMAT_R8G8B8A8_UNORM;
+        if (!Ensure(g_scaled, format, w, h,
                     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT))
         {
             return false;
@@ -961,7 +967,73 @@ bool DrawBounceLight(VkCommandBuffer cb, const Source & color, VkImageView color
                 sizeof gpu, VK_SAMPLE_COUNT_1_BIT, kBrighten);
 }
 
-bool DrawToneMap(VkCommandBuffer cb, const Source & color, VkImageView colorAttach, int width, int height, float knee, VkImageView msaaAttach,
+bool ShowHdr(VkCommandBuffer cb, const Source & frame, VkImage target, VkFormat targetFormat, bool pq, float paper, float peak)
+{
+    VkImageView view = g_started ? TargetView(target, targetFormat) : VK_NULL_HANDLE;
+    if (!view)
+    {
+        return false;
+    }
+    Transition(cb, target, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    const float gpu[4] = {paper, peak, pq ? 1.0f : 0.0f, 0};
+    const bool drawn = Draw(cb, kHdr, view, targetFormat, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, 0, frame.width, frame.height,
+                            frame.view, VK_NULL_HANDLE, VK_NULL_HANDLE, gpu, sizeof gpu);
+    Transition(cb, target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    return drawn;
+}
+
+namespace {
+
+// A pass of post/over.frag over `color` and its multisampled picture, from g_lightCopy.
+bool OverPass(VkCommandBuffer cb, const Source & color, VkImageView colorAttach, int w, int h, bool back, VkImageView msaaAttach,
+              VkSampleCountFlagBits msaaSamples)
+{
+    const float gpu[4] = {static_cast<float>(w), static_cast<float>(h), back ? 1.0f : 0.0f, 0.0f};
+    const Blend blend = back ? kMultiply : kReplace;
+    if (msaaAttach && !Draw(cb, kOver, msaaAttach, color.format, VK_IMAGE_LAYOUT_GENERAL, 0, 0, w, h, g_lightCopy.view, VK_NULL_HANDLE,
+                            VK_NULL_HANDLE, gpu, sizeof gpu, msaaSamples, blend))
+    {
+        return false;
+    }
+    return Draw(cb, kOver, colorAttach, color.format, VK_IMAGE_LAYOUT_GENERAL, 0, 0, w, h, g_lightCopy.view, VK_NULL_HANDLE, VK_NULL_HANDLE,
+                gpu, sizeof gpu, VK_SAMPLE_COUNT_1_BIT, blend);
+}
+
+}  // namespace
+
+bool HoldLight(VkCommandBuffer cb, const Source & color, VkImageView colorAttach, int width, int height, VkImageView msaaAttach,
+               VkSampleCountFlagBits msaaSamples)
+{
+    const int w = width < color.width ? width : color.width;
+    const int h = height < color.height ? height : color.height;
+    if (!g_started || !colorAttach || w <= 0 || h <= 0 ||
+        !Ensure(g_lightCopy, color.format, color.width, color.height, VK_IMAGE_USAGE_TRANSFER_DST_BIT))
+    {
+        return false;
+    }
+    ToGeneral(cb, g_lightCopy);
+    VkImageCopy copy = {};
+    copy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.dstSubresource = copy.srcSubresource;
+    copy.extent = {static_cast<uint32_t>(w), static_cast<uint32_t>(h), 1};
+    vkCmdCopyImage(cb, color.image, VK_IMAGE_LAYOUT_GENERAL, g_lightCopy.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+    Barrier(cb);
+    return OverPass(cb, color, colorAttach, w, h, false, msaaAttach, msaaSamples);
+}
+
+bool GiveLightBack(VkCommandBuffer cb, const Source & color, VkImageView colorAttach, int width, int height, VkImageView msaaAttach,
+                   VkSampleCountFlagBits msaaSamples)
+{
+    if (!g_started || !colorAttach || !g_lightCopy.view || g_lightCopy.width != color.width || g_lightCopy.height != color.height)
+    {
+        return false;
+    }
+    const int w = width < color.width ? width : color.width;
+    const int h = height < color.height ? height : color.height;
+    return OverPass(cb, color, colorAttach, w, h, true, msaaAttach, msaaSamples);
+}
+
+bool DrawToneMap(VkCommandBuffer cb, const Source & color, VkImageView colorAttach, int width, int height, float knee, float ceiling, VkImageView msaaAttach,
                  VkSampleCountFlagBits msaaSamples)
 {
     const int w = width < color.width ? width : color.width;
@@ -981,7 +1053,7 @@ bool DrawToneMap(VkCommandBuffer cb, const Source & color, VkImageView colorAtta
     copy.extent = {static_cast<uint32_t>(w), static_cast<uint32_t>(h), 1};
     vkCmdCopyImage(cb, color.image, VK_IMAGE_LAYOUT_GENERAL, g_toneCopy.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
     Barrier(cb);
-    const float gpu[4] = {static_cast<float>(w), static_cast<float>(h), knee, 0};
+    const float gpu[4] = {static_cast<float>(w), static_cast<float>(h), knee, ceiling};
     // With MSAA, every sample of the multisampled picture gets the resolved, tone-mapped colour,
     // so a later resolve gives the same picture.
     if (msaaAttach && !Draw(cb, kTone, msaaAttach, color.format, VK_IMAGE_LAYOUT_GENERAL, 0, 0, w, h, g_toneCopy.view, VK_NULL_HANDLE,

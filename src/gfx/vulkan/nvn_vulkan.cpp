@@ -30,10 +30,12 @@
 #include "host/startup.h"
 #include "host/frame_log.h"
 #include "compat/d3_why.h"
+#include "host/hdr_display.h"
 #include "host/window.h"
 #include "record_list.h"
 #include "vk_fsr3.h"
 #include "vk_post.h"
+#include "spirv_clamp.h"
 
 #define VK_NO_PROTOTYPES
 #include <filesystem>
@@ -343,6 +345,7 @@ struct Image {
     Image * msaa = nullptr;
     int msaaSamples = 1;
     bool msaaFresh = false;
+    bool window = false;                        // the game's window, 16-bit for HDR output (WindowBuilderSetTextures)
     bool stencilOne = false;                    // a pass with one sample drew through its stencil since the stencil's clear
 };
 
@@ -1913,6 +1916,11 @@ void TextureFlushTexels(TextureState * t, const void * view, const void * region
 
 // ---- window ----
 
+// HDR output (setting hdr_output, at the next start): wanted, and possible with this Vulkan. The
+// window itself is an HDR one only while its monitor has HDR on (g_hdrOn, MakeSwapchain).
+bool g_hdrPossible, g_hdrWanted;
+
+
 void WindowBuilderSetDefaults(WindowDesc * b) { memset(b, 0, sizeof(*b)); b->interval = 1; }
 void WindowBuilderSetPresentInterval(WindowDesc * b, int interval) { b->interval = interval; }
 void WindowBuilderSetTextures(WindowDesc * b, int count, TextureState * const * textures)
@@ -1921,6 +1929,31 @@ void WindowBuilderSetTextures(WindowDesc * b, int count, TextureState * const * 
     for (int i = 0; i < b->count; i++)
     {
         b->textures[i] = textures[i];
+    }
+    if (!g_hdrWanted)
+    {
+        return;
+    }
+    // HDR output: the game's window pictures in 16-bit float, so that the light past white that the
+    // tone map leaves in the scene is still there when the picture is shown. The game never reads or
+    // writes their memory itself, so it need not know.
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    for (int i = 0; i < b->count; i++)
+    {
+        TextureState * t = b->textures[i];
+        if (!t || !t->image || t->image->format == VK_FORMAT_R16G16B16A16_SFLOAT)
+        {
+            continue;
+        }
+        const VkComponentMapping plain = {VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_B, VK_COMPONENT_SWIZZLE_A};
+        Image * wide = MakeImage(VK_FORMAT_R16G16B16A16_SFLOAT, t->image->width, t->image->height, 1, 1, 1, VK_IMAGE_VIEW_TYPE_2D, false,
+                                 false, plain, true);
+        if (wide)
+        {
+            wide->window = true;
+            Cur().dying.push_back(t->image);
+            t->image = wide;
+        }
     }
 }
 int WindowInitialize(WindowDesc * window, const WindowDesc * builder)
@@ -2309,8 +2342,14 @@ struct Shader {
     // Its pipeline library (g_gpl, ShaderLibrary): the shader compiled on its own; a vertex
     // shader's second one draws lines instead of filled triangles.
     std::mutex libLock;
-    VkPipeline lib[2] = {};
-    bool libTried[2] = {};
+    VkPipeline lib[3] = {};
+    bool libTried[3] = {};
+    // With HDR output, a fragment shader's code, and it with its colour kept in range for drawing into
+    // the window without and with blending (made when first needed, ClampedModule); a fragment shader's
+    // second and third libraries are of those.
+    uint32_t * code = nullptr;
+    size_t codeWords = 0;
+    VkShaderModule clamped[2] = {};
 };
 
 std::unordered_map<uint64_t, Shader *> g_shaders;   // null when there is no translation
@@ -2498,8 +2537,48 @@ Shader * MakeShader(std::vector<char> & spv, const std::vector<char> & meta, uin
         delete s;
         return nullptr;
     }
+    if (stage == 1 && g_hdrWanted)
+    {
+        s->code = static_cast<uint32_t *>(d3_host_malloc(spv.size()));      // (not on the game's small heap)
+        if (s->code)
+        {
+            memcpy(s->code, spv.data(), spv.size());
+            s->codeWords = spv.size() / 4;
+        }
+    }
     MakeSetLayout(s);
     return s;
+}
+
+// A fragment shader for drawing into the 16-bit window of HDR output (spirv_clamp.h). Blending (the
+// HUD), its colour and alpha stay between 0 and 1, as the 8-bit window kept them; without (the 3D
+// picture's copy), light past white stays, but none goes below 0. The shader itself if that fails.
+VkShaderModule ClampedModule(Shader * s, int blending)
+{
+    static std::mutex lock;
+    std::lock_guard<std::mutex> hold(lock);
+    VkShaderModule & made = s->clamped[blending];
+    if (made || !s->code)
+    {
+        return made ? made : s->module;
+    }
+    std::vector<uint32_t> code;
+    if (ClampFragmentOutput(s->code, s->codeWords, blending ? 1.0f : 64.0f, code))
+    {
+        VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        ci.codeSize = code.size() * 4;
+        ci.pCode = code.data();
+        if (vkCreateShaderModule(g_device, &ci, nullptr, &made) != VK_SUCCESS)
+        {
+            made = VK_NULL_HANDLE;
+        }
+    }
+    if (!made)
+    {
+        fprintf(stderr, "vulkan: HDR: the colour of fs %016llx is not clamped\n", static_cast<unsigned long long>(s->hash));
+        made = s->module;
+    }
+    return made;
 }
 
 // Keeps a shader just loaded in its map, unless another thread loaded the same one meanwhile.
@@ -2512,6 +2591,7 @@ Shader * Remember(std::unordered_map<uint64_t, Shader *> & map, uint64_t hash, S
         if (s)
         {
             vkDestroyShaderModule(g_device, s->module, nullptr);
+            d3_host_free(s->code);
             delete s;       // (its set layout stays: this is rare)
         }
         return known->second;
@@ -3028,7 +3108,7 @@ struct PipelineKey {
     AttribState attribs[16];
     int32_t strides[16];
     BlendDesc blend;
-    uint32_t blendEnable, mask;
+    uint32_t blendEnable, mask;         // blendEnable bit 1: HDR output's window (ClampedModule)
     uint32_t colorFormat, depthFormat;
     uint32_t topology, polygonMode;
     uint32_t samples;
@@ -3142,6 +3222,10 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
     }
     key.blend = g_draw.blend;
     key.blendEnable = g_draw.color.blendEnable & 1;
+    if (color && color->window)
+    {
+        key.blendEnable |= 2;
+    }
     key.mask = g_draw.mask.mask & 15;
     key.colorFormat = color && color->attachView ? color->format : 0;
     key.depthFormat = depth && depth->attachView ? depth->format : 0;
@@ -3248,7 +3332,7 @@ struct PipelineParts {
         raster.polygonMode = key.polygonMode ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL;
         raster.lineWidth = 1.0f;
         multisample.rasterizationSamples = static_cast<VkSampleCountFlagBits>(key.samples ? key.samples : 1);
-        attachment.blendEnable = key.blendEnable ? VK_TRUE : VK_FALSE;
+        attachment.blendEnable = key.blendEnable & 1 ? VK_TRUE : VK_FALSE;
         attachment.srcColorBlendFactor = BlendFactor(key.blend.srcColor);
         attachment.dstColorBlendFactor = BlendFactor(key.blend.dstColor);
         attachment.srcAlphaBlendFactor = BlendFactor(key.blend.srcAlpha);
@@ -3358,7 +3442,8 @@ VkResult MakeLibrary(VkGraphicsPipelineCreateInfo & gp, VkGraphicsPipelineLibrar
 }
 
 // A shader's library: its vertex shader with the rasterizer's settings (variant 1 draws lines),
-// or its fragment shader with the depth and stencil tests (all dynamic). Made once.
+// or its fragment shader with the depth and stencil tests (all dynamic; variants 1 and
+// 2 are its ClampedModules). Made once.
 VkPipeline ShaderLibrary(Shader * s, int variant, bool timed)
 {
     std::lock_guard<std::mutex> lock(s->libLock);
@@ -3370,7 +3455,7 @@ VkPipeline ShaderLibrary(Shader * s, int variant, bool timed)
     const auto began = std::chrono::steady_clock::now();
     VkPipelineShaderStageCreateInfo stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
     stage.stage = s->stage ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT;
-    stage.module = s->module;
+    stage.module = s->stage && variant ? ClampedModule(s, variant - 1) : s->module;
     stage.pName = "main";
     PipelineKey key;
     memset(&key, 0, sizeof key);
@@ -3452,7 +3537,7 @@ bool Libraries(const PipelineKey & key, const VkVertexInputBindingDescription * 
         out.all[3] = outLib->second;
     }
     out.all[1] = ShaderLibrary(key.vertex, key.polygonMode ? 1 : 0, false);
-    out.all[2] = ShaderLibrary(key.fragment, 0, false);
+    out.all[2] = ShaderLibrary(key.fragment, key.blendEnable & 2 ? 1 + (key.blendEnable & 1) : 0, false);
     return out.all[0] && out.all[1] && out.all[2] && out.all[3];
 }
 
@@ -3619,7 +3704,7 @@ Pipeline * MakePipelineFor(const PipelineKey & key, bool ahead)
     stages[0].module = vs->module;
     stages[0].pName = "main";
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    stages[1].module = fs->module;
+    stages[1].module = key.blendEnable & 2 ? ClampedModule(fs, key.blendEnable & 1) : fs->module;
     stages[1].pName = "main";
     PipelineParts parts(key, binds, nBinds, attrs, nAttrs);
     VkGraphicsPipelineCreateInfo gp = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
@@ -4544,6 +4629,82 @@ const PostSettings & CurrentPostSettings()
 
 VkSwapchainKHR g_swapchain;
 VkFormat g_swapFormat;
+// HDR output: the window takes HDR10 (g_hdrPq) or scRGB. The frame is put together as always, gamma-
+// encoded with white at 1, in an image of our own (g_hdrFrame, 16-bit float, as big as the window),
+// and turned into what the window takes at the end (d3post::ShowHdr).
+bool g_hdrOn, g_hdrPq;
+bool g_hdrFailed;           // no such swap chain could be made: SDR until the monitor's HDR setting changes
+int g_hdrDisplayOn = -1;    // the monitor's HDR setting when the swap chain was made (D3HdrDisplay)
+Image * g_hdrFrame;
+PFN_vkSetHdrMetadataEXT g_setHdrMetadata;
+VkFormat g_frameFormat;     // what the picture and everything over it is drawn in: the window's, or g_hdrFrame's
+
+struct HdrLight { float paper, peak; };
+
+// White and the brightest light, in nits (settings hdr_paper and hdr_peak; 0 follows the monitor).
+HdrLight HdrLevels()
+{
+    static unsigned s_generation = ~0u;
+    static float s_paper, s_peak;
+    const unsigned generation = d3_mod_generation();
+    if (generation != s_generation)
+    {
+        s_generation = generation;
+        s_paper = d3_mod_float("hdr_paper", 0.0f);
+        s_peak = d3_mod_float("hdr_peak", 0.0f);
+    }
+    const D3HdrDisplay display = d3_hdr_display();
+    HdrLight l;
+    l.paper = s_paper > 0 ? s_paper : display.white > 0 ? display.white : 200.0f;
+    l.paper = std::min(std::max(l.paper, 40.0f), 1000.0f);
+    l.peak = s_peak > 0 ? s_peak : display.peak > 0 ? display.peak : 1000.0f;
+    l.peak = std::min(std::max(l.peak, l.paper), 10000.0f);
+    return l;
+}
+
+// One pixel of an image copied from memory (the loading bar, the frame-rate counter), from 8-bit
+// red, green and blue, in the format of the frame or, with `window`, of an HDR window. Its size is returned.
+int PutPixel(uint8_t * at, VkFormat format, bool window, const uint8_t * rgb)
+{
+    const bool encode = window && g_hdrOn;
+    if (!encode && format != VK_FORMAT_R16G16B16A16_SFLOAT)
+    {
+        const bool bgra = format == VK_FORMAT_B8G8R8A8_UNORM || format == VK_FORMAT_B8G8R8A8_SRGB;
+        const uint8_t c[4] = {rgb[bgra ? 2 : 0], rgb[1], rgb[bgra ? 0 : 2], 255};
+        memcpy(at, c, 4);
+        return 4;
+    }
+    float c[3];
+    for (int i = 0; i < 3; i++)
+    {
+        c[i] = rgb[i] / 255.0f;
+        c[i] = encode ? powf(c[i], 2.2f) * HdrLevels().paper : c[i];
+    }
+    if (encode && g_hdrPq)
+    {
+        // As post/hdr.frag: Rec. 2020 on the PQ curve.
+        static const float k[3][3] = {{0.627404f, 0.329283f, 0.043313f}, {0.069097f, 0.919540f, 0.011362f}, {0.016391f, 0.088013f, 0.895595f}};
+        uint32_t v[3];
+        for (int i = 0; i < 3; i++)
+        {
+            const float y = powf((k[i][0] * c[0] + k[i][1] * c[1] + k[i][2] * c[2]) / 10000.0f, 0.1593017578125f);
+            v[i] = static_cast<uint32_t>(powf((0.8359375f + 18.8515625f * y) / (1.0f + 18.6875f * y), 78.84375f) * 1023.0f + 0.5f);
+        }
+        const bool redLow = format == VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+        const uint32_t packed = 3u << 30 | v[redLow ? 2 : 0] << 20 | v[1] << 10 | v[redLow ? 0 : 2];
+        memcpy(at, &packed, 4);
+        return 4;
+    }
+    uint16_t half[4] = {0, 0, 0, 0x3c00};
+    for (int i = 0; i < 3; i++)
+    {
+        int e = 0;
+        const float m = frexpf(encode ? c[i] / 80.0f : c[i], &e);      // m * 2^e, m from 0.5 to 1
+        half[i] = m > 0 && e > -14 ? static_cast<uint16_t>(((e + 14) << 10) + static_cast<int>((m * 2.0f - 1.0f) * 1023.0f)) : 0;
+    }
+    memcpy(at, half, 8);
+    return 8;
+}
 VkExtent2D g_swapExtent;
 std::vector<VkImage> g_swapImages;
 // Counts new swap chains. The touch controls and the overlay menu keep views of the swap
@@ -4754,6 +4915,32 @@ bool RemakeSurface()
     return true;
 }
 
+// HDR10 windows: tells the monitor how bright the picture gets, when that changes or (`fresh`) the
+// swap chain is new.
+void TellHdrLevels(bool fresh)
+{
+    static HdrLight s_told;
+    if (!g_hdrOn || !g_hdrPq || !g_setHdrMetadata || !g_swapchain)
+    {
+        return;
+    }
+    const HdrLight light = HdrLevels();
+    if (!fresh && light.paper == s_told.paper && light.peak == s_told.peak)
+    {
+        return;
+    }
+    s_told = light;
+    VkHdrMetadataEXT m = {VK_STRUCTURE_TYPE_HDR_METADATA_EXT};
+    m.displayPrimaryRed = {0.708f, 0.292f};
+    m.displayPrimaryGreen = {0.170f, 0.797f};
+    m.displayPrimaryBlue = {0.131f, 0.046f};
+    m.whitePoint = {0.3127f, 0.3290f};
+    m.maxLuminance = m.maxContentLightLevel = light.peak;
+    m.minLuminance = 0.0f;
+    m.maxFrameAverageLightLevel = light.paper;
+    g_setHdrMetadata(g_device, 1, &g_swapchain, &m);
+}
+
 bool MakeSwapchain()
 {
     if (g_surfaceLost && !RemakeSurface())
@@ -4800,7 +4987,53 @@ bool MakeSwapchain()
             break;
         }
     }
+    const D3HdrDisplay display = g_hdrWanted ? d3_hdr_display() : D3HdrDisplay{0, 0, 0};
+    if (display.on != g_hdrDisplayOn)
+    {
+        g_hdrFailed = false;
+    }
+    g_hdrDisplayOn = display.on;
+    const bool wasHdr = g_hdrOn;
+    g_hdrOn = g_hdrPq = false;
+    if (g_hdrWanted && display.on != 0 && !g_hdrFailed)
+    {
+        // HDR10 first (10 bits a colour, which every HDR monitor takes as it is), then scRGB.
+        // D3_HDR_SCRGB=1 tries scRGB first.
+        static const char * scrgb = getenv("D3_HDR_SCRGB");
+        const bool scrgbFirst = scrgb && atoi(scrgb) != 0;
+        for (int pass = 0; pass < 2 && !g_hdrOn; pass++)
+        {
+            const bool pq = (pass == 0) != scrgbFirst;
+            for (const VkSurfaceFormatKHR & f : formats)
+            {
+                const bool fits = pq ? f.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT && (f.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
+                                                                                           f.format == VK_FORMAT_A2R10G10B10_UNORM_PACK32)
+                                     : f.colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT && f.format == VK_FORMAT_R16G16B16A16_SFLOAT;
+                if (fits)
+                {
+                    chosen = f;
+                    g_hdrOn = true;
+                    g_hdrPq = pq;
+                    break;
+                }
+            }
+        }
+    }
     static bool s_told;
+    if (g_hdrWanted && (!s_told || wasHdr != g_hdrOn))
+    {
+        const HdrLight light = HdrLevels();
+        if (g_hdrOn)
+        {
+            fprintf(stderr, "hdr: the window shows %s, white at %.0f nits and light up to %.0f\n", g_hdrPq ? "HDR10" : "scRGB", light.paper,
+                    light.peak);
+        }
+        else
+        {
+            fprintf(stderr, "hdr: HDR output is on, but the window stays SDR: %s\n",
+                    display.on == 0 ? "HDR is off for this monitor in Windows' display settings" : "the graphics driver offers no HDR window");
+        }
+    }
     if (!s_told)
     {
         s_told = true;
@@ -4808,6 +5041,7 @@ bool MakeSwapchain()
                 static_cast<int>(chosen.colorSpace), n);
     }
     g_swapFormat = chosen.format;
+    g_frameFormat = g_hdrOn ? VK_FORMAT_R16G16B16A16_SFLOAT : g_swapFormat;
     g_swapExtent = caps.currentExtent;
     g_swapSizeOurs = g_swapExtent.width == UINT32_MAX;
     if (g_swapSizeOurs)
@@ -4852,6 +5086,13 @@ bool MakeSwapchain()
     if (result != VK_SUCCESS)
     {
         SurfaceLost(result);
+        if (g_hdrOn && !g_surfaceLost)
+        {
+            fprintf(stderr, "hdr: the HDR window could not be made (%d); the window stays SDR\n", static_cast<int>(result));
+            g_hdrFailed = true;
+            DropSwapchain();
+            return MakeSwapchain();     // once: g_hdrFailed keeps it SDR
+        }
         if (!g_swapFailure.failed)
         {
             fprintf(stderr, "vulkan: could not create a %ux%u swap chain (%d); trying again when the window's size changes\n",
@@ -4875,7 +5116,34 @@ bool MakeSwapchain()
     vkGetSwapchainImagesKHR(g_device, g_swapchain, &n, nullptr);
     g_swapImages.resize(n);
     vkGetSwapchainImagesKHR(g_device, g_swapchain, &n, g_swapImages.data());
+    TellHdrLevels(true);
     return true;
+}
+
+// HDR output: the monitor's HDR setting changed, or the window moved to a monitor where it differs.
+bool HdrDisplayChanged()
+{
+    return g_hdrWanted && d3_hdr_display().on != g_hdrDisplayOn;
+}
+
+// HDR output: the frame's own image, as big as the window.
+bool EnsureHdrFrame()
+{
+    const int w = static_cast<int>(g_swapExtent.width), h = static_cast<int>(g_swapExtent.height);
+    if (g_hdrFrame && g_hdrFrame->width == w && g_hdrFrame->height == h)
+    {
+        return true;
+    }
+    if (g_hdrFrame)
+    {
+        vkDeviceWaitIdle(g_device);
+        d3post::SwapchainChanged();     // the passes' views of it
+        g_swapGeneration++;             // and the overlays'
+        Cur().dying.push_back(g_hdrFrame);
+    }
+    const VkComponentMapping plain = {VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_B, VK_COMPONENT_SWIZZLE_A};
+    g_hdrFrame = MakeImage(VK_FORMAT_R16G16B16A16_SFLOAT, w, h, 1, 1, 1, VK_IMAGE_VIEW_TYPE_2D, false, false, plain, true);
+    return g_hdrFrame != nullptr;
 }
 
 void SwapBarrier(VkCommandBuffer cb, VkImage image, VkImageLayout from, VkImageLayout to)
@@ -4959,7 +5227,8 @@ void FpsDraw(VkCommandBuffer cb, VkImage target, int x, int y, const char * text
     {
         return;
     }
-    VkDeviceSize bytes = static_cast<VkDeviceSize>(w) * h * 4;
+    const int pixel = g_frameFormat == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4;
+    VkDeviceSize bytes = static_cast<VkDeviceSize>(w) * h * pixel;
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceSize offset = 0;
     uint8_t * pixels = Cur().frameRing.Take(bytes, 16, &buffer, &offset);
@@ -4968,8 +5237,10 @@ void FpsDraw(VkCommandBuffer cb, VkImage target, int x, int y, const char * text
         return;
     }
     // The pixels go in this frame's own copy space (frames in flight read theirs).
-    const bool bgra = g_swapFormat == VK_FORMAT_B8G8R8A8_UNORM;
-    const uint8_t box[4] = {24, 24, 24, 255}, ink[4] = {bgra ? uint8_t(77) : uint8_t(255), 217, bgra ? uint8_t(255) : uint8_t(77), 255};
+    const uint8_t boxColor[3] = {24, 24, 24}, inkColor[3] = {255, 217, 77};
+    uint8_t box[8], ink[8];
+    PutPixel(box, g_frameFormat, false, boxColor);
+    PutPixel(ink, g_frameFormat, false, inkColor);
     for (int py = 0; py < h; py++)
     {
         for (int px = 0; px < w; px++)
@@ -4989,7 +5260,7 @@ void FpsDraw(VkCommandBuffer cb, VkImage target, int x, int y, const char * text
                     }
                 }
             }
-            memcpy(pixels + (static_cast<size_t>(py) * w + px) * 4, c, 4);
+            memcpy(pixels + (static_cast<size_t>(py) * w + px) * pixel, c, pixel);
         }
     }
     SwapBarrier(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);  // after the picture
@@ -5124,7 +5395,7 @@ struct TouchRenderer {
 bool TouchStart(VkCommandBuffer cb)
 {
     TouchRenderer & t = g_touch;
-    if (t.pipeline && t.format == g_swapFormat)
+    if (t.pipeline && t.format == g_frameFormat)
     {
         return true;
     }
@@ -5299,7 +5570,7 @@ bool TouchStart(VkCommandBuffer cb)
     ds.pDynamicStates = dyn;
     VkPipelineRenderingCreateInfo ri = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
     ri.colorAttachmentCount = 1;
-    ri.pColorAttachmentFormats = &g_swapFormat;
+    ri.pColorAttachmentFormats = &g_frameFormat;
     VkGraphicsPipelineCreateInfo gp = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     gp.pNext = &ri;
     gp.stageCount = 2;
@@ -5319,7 +5590,7 @@ bool TouchStart(VkCommandBuffer cb)
         fprintf(stderr, "vulkan: the on-screen controls cannot be drawn (no pipeline)\n");
         return false;
     }
-    t.format = g_swapFormat;
+    t.format = g_frameFormat;
     fprintf(stderr, "vulkan: on-screen controls ready\n");
     return true;
 }
@@ -5370,7 +5641,7 @@ void TouchDraw(VkCommandBuffer cb, VkImage target)
         VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vi.image = target;
         vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        vi.format = g_swapFormat;
+        vi.format = g_frameFormat;
         vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         if (vkCreateImageView(g_device, &vi, nullptr, &view) != VK_SUCCESS)
         {
@@ -5443,7 +5714,7 @@ PFN_vkVoidFunction OverlayFunction(const char * name, void *)
 bool OverlayStart()
 {
     OverlayRenderer & o = g_overlay;
-    if (o.ready && o.format == g_swapFormat)
+    if (o.ready && o.format == g_frameFormat)
     {
         return true;
     }
@@ -5465,7 +5736,7 @@ bool OverlayStart()
         ImGui_ImplVulkan_Shutdown();
         o.ready = false;
     }
-    o.format = g_swapFormat;
+    o.format = g_frameFormat;
     ImGui_ImplVulkan_InitInfo info = {};
     info.ApiVersion = VK_API_VERSION_1_3;
     info.Instance = g_instance;
@@ -5546,7 +5817,7 @@ void OverlayDraw(VkCommandBuffer cb, VkImage target)
         VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vi.image = target;
         vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        vi.format = g_swapFormat;
+        vi.format = g_frameFormat;
         vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         if (vkCreateImageView(g_device, &vi, nullptr, &view) != VK_SUCCESS)
         {
@@ -5612,10 +5883,12 @@ void LoadingFrame(double seconds)
     const int width = static_cast<int>(g_swapExtent.width), height = static_cast<int>(g_swapExtent.height);
     const int w = std::max(width / 4, 16), h = std::max(height / 160, 4);
     const int x = (width - w) / 2, y = height * 4 / 5;
-    const bool bgra = g_swapFormat == VK_FORMAT_B8G8R8A8_UNORM || g_swapFormat == VK_FORMAT_B8G8R8A8_SRGB;
-    const uint8_t edge[4] = {70, 70, 70, 255}, track[4] = {28, 28, 28, 255},
-                  bright[4] = {bgra ? uint8_t(60) : uint8_t(214), 150, bgra ? uint8_t(214) : uint8_t(60), 255};
-    const VkDeviceSize bytes = static_cast<VkDeviceSize>(w) * h * 4;
+    const uint8_t edgeColor[3] = {70, 70, 70}, trackColor[3] = {28, 28, 28}, brightColor[3] = {214, 150, 60};
+    uint8_t edge[8], track[8], bright[8];
+    PutPixel(edge, g_swapFormat, true, edgeColor);
+    PutPixel(track, g_swapFormat, true, trackColor);
+    const int pixel = PutPixel(bright, g_swapFormat, true, brightColor);
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(w) * h * pixel;
     if (y + h > height || (s_buffer.size < bytes && !MakeHostBuffer(s_buffer, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT)))
     {
         return;
@@ -5628,7 +5901,7 @@ void LoadingFrame(double seconds)
         {
             const bool border = px == 0 || py == 0 || px == w - 1 || py == h - 1;
             const uint8_t * c = border ? edge : (px >= from && px < from + part) ? bright : track;
-            memcpy(s_buffer.mapped + (static_cast<size_t>(py) * w + px) * 4, c, 4);
+            memcpy(s_buffer.mapped + (static_cast<size_t>(py) * w + px) * pixel, c, pixel);
         }
     }
     if (WindowOutgrewSwapchain())
@@ -5723,6 +5996,10 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
         {
             MakeSwapchain();        // the window was resized or went full screen (#256)
         }
+        else if (source && HdrDisplayChanged())
+        {
+            MakeSwapchain();        // HDR was turned on or off for the monitor
+        }
         static bool s_lastVsync = d3_vsync();
         if (d3_vsync() != s_lastVsync)
         {
@@ -5739,6 +6016,11 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
         {
             g_sceneWidth = source->width;
             g_sceneHeight = source->height;
+        }
+        if (source && g_swapchain && g_hdrOn && !(g_post && EnsureHdrFrame()))
+        {
+            g_hdrFailed = true;     // nothing to turn the frame into HDR with
+            MakeSwapchain();
         }
         if (source && g_swapchain)
         {
@@ -5759,7 +6041,9 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
         if (acquired)
         {
             VkCommandBuffer cb = FrameCmd();
-            VkImage target = g_swapImages[imageIndex];
+            // HDR output: into our own image, and from there to the window's at the end.
+            const bool hdr = g_hdrOn;
+            VkImage target = hdr ? g_hdrFrame->image : g_swapImages[imageIndex];
             SwapBarrier(cb, target, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             // As large as fits with the picture's shape kept, on black (d3_fit_picture,
             // src/host/window.cpp, which maps the mouse the same way).
@@ -5776,7 +6060,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             const d3post::Source shown = {source->image, source->attachView ? source->attachView : source->view, source->format,
                                           source->width, source->height};
             Checkpoint(cb, "showing the picture (FSR 1, sharpening)");
-            const bool passes = g_post && d3post::Present(cb, shown, target, g_swapFormat, fx, fy, fw, fh, post.fsr, post.sharpen);
+            const bool passes = g_post && d3post::Present(cb, shown, target, g_frameFormat, fx, fy, fw, fh, post.fsr, post.sharpen);
             // The size the game draws at, and what the window shows it at (#9), whenever
             // either changes.
             static int s_logged[6];
@@ -5807,6 +6091,18 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             }
             TouchDraw(cb, target);   // the on-screen controls, over everything (src/host/touch.cpp)
             OverlayDraw(cb, target);  // the overlay menu, when open (src/host/overlay.cpp)
+            if (hdr)
+            {
+                SwapBarrier(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
+                target = g_swapImages[imageIndex];
+                TellHdrLevels(false);
+                const HdrLight light = HdrLevels();
+                const d3post::Source frame = {g_hdrFrame->image, g_hdrFrame->view, g_hdrFrame->format, g_hdrFrame->width, g_hdrFrame->height};
+                if (!d3post::ShowHdr(cb, frame, target, g_swapFormat, g_hdrPq, light.paper, light.peak))
+                {
+                    SwapBarrier(cb, target, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                }
+            }
             SwapBarrier(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
             if (Cur().timestamps)
             {
@@ -5929,6 +6225,16 @@ bool Start()
     if (portability)
     {
         extensions.push_back("VK_KHR_portability_enumeration");
+    }
+    // HDR output (setting hdr_output): windows in colour spaces other than sRGB need this. Not offered
+    // on a phone or a Mac.
+#if !defined(__ANDROID__) && !defined(__APPLE__)
+    g_hdrPossible = HasExtension(instanceExtensions, VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+#endif
+    g_hdrWanted = g_hdrPossible && d3_mod_start_int("hdr_output", 0) > 0;
+    if (g_hdrWanted)
+    {
+        extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
     }
     VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = "NSD3Recomp";
@@ -6094,6 +6400,11 @@ bool Start()
     {
         deviceExtensions.push_back("VK_KHR_portability_subset");
     }
+    const bool hdrMetadata = g_hdrWanted && HasExtension(deviceList, VK_EXT_HDR_METADATA_EXTENSION_NAME);
+    if (hdrMetadata)
+    {
+        deviceExtensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
+    }
     // GPU checkpoints (issue 169): which draw the GPU was on when it stopped.
     const char * checkpointSetting = getenv("D3_VULKAN_CHECKPOINTS");
     const bool checkpointsAsked = checkpointSetting && *checkpointSetting ? atoi(checkpointSetting) != 0 : d3_mod_on("gpu_checkpoints") != 0;
@@ -6138,6 +6449,10 @@ bool Start()
 #define D3_VK_LOAD_DEVICE(name) name = reinterpret_cast<PFN_##name>(vkGetDeviceProcAddr(g_device, #name));
     D3_VK_DEVICE(D3_VK_LOAD_DEVICE)
     vkGetDeviceQueue(g_device, g_queueFamily, 0, &g_queue);
+    if (hdrMetadata)
+    {
+        g_setHdrMetadata = reinterpret_cast<PFN_vkSetHdrMetadataEXT>(vkGetDeviceProcAddr(g_device, "vkSetHdrMetadataEXT"));
+    }
     if (checkpoints)
     {
         g_setCheckpoint = reinterpret_cast<PFN_vkCmdSetCheckpointNV>(vkGetDeviceProcAddr(g_device, "vkCmdSetCheckpointNV"));
@@ -6480,12 +6795,61 @@ extern "C" void d3_tone_map(const void * tone)
     FlushClears();
     const d3post::Source scene = {color->image, color->attachView, color->format, color->width, color->height};
     Checkpoint(FrameCmd(), "the tone map");
-    if (d3post::DrawToneMap(FrameCmd(), scene, color->attachView, t.width, t.height, t.knee, msaa ? color->msaa->attachView : VK_NULL_HANDLE,
+    // HDR output: towards the monitor's peak, not white (on the picture's gamma curve).
+    const HdrLight light = g_hdrOn ? HdrLevels() : HdrLight{1.0f, 1.0f};
+    const float ceiling = std::max(powf(light.peak / light.paper, 1.0f / 2.2f), 1.0f);
+    if (d3post::DrawToneMap(FrameCmd(), scene, color->attachView, t.width, t.height, t.knee, ceiling, msaa ? color->msaa->attachView : VK_NULL_HANDLE,
                             msaa ? static_cast<VkSampleCountFlagBits>(color->msaaSamples) : VK_SAMPLE_COUNT_1_BIT) &&
         !msaa)
     {
         color->msaaFresh = false;
     }
+}
+
+// HDR output: round the game's bloom and colour correction (src/mods/light_shadows.cpp D3ModHoldLight,
+// PostFX.cpp), which keep their result under white. `phase` 0 before them, with their source the
+// target set, 1 after them, with their result set, 2 then with their source, when that is another
+// picture. Nothing while the window isn't HDR. Returns 1 when the light is held.
+extern "C" int d3_hold_light(const void * tone, int phase)
+{
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    static bool s_held;
+    static Image * s_source;
+    static VkImage s_done;
+    Image * color = ImageOf(g_color);
+    if (phase == 0)
+    {
+        s_held = false;
+    }
+    if (!g_post || !g_hdrOn || !tone || !color || !color->attachView || color->format != VK_FORMAT_R16G16B16A16_SFLOAT ||
+        (phase != 0 && !s_held))
+    {
+        return 0;
+    }
+    if (phase == 2 && (color != s_source || color->image == s_done))
+    {
+        return 0;
+    }
+    struct Tone { int width, height; float knee; };
+    const Tone & t = *static_cast<const Tone *>(tone);
+    const bool msaa = MsaaCurrent(color) && color->msaa->attachView;
+    FlushClears();
+    const d3post::Source scene = {color->image, color->attachView, color->format, color->width, color->height};
+    Checkpoint(FrameCmd(), phase ? "the light given back" : "the light held");
+    const bool done = (phase ? d3post::GiveLightBack : d3post::HoldLight)(
+        FrameCmd(), scene, color->attachView, t.width, t.height, msaa ? color->msaa->attachView : VK_NULL_HANDLE,
+        msaa ? static_cast<VkSampleCountFlagBits>(color->msaaSamples) : VK_SAMPLE_COUNT_1_BIT);
+    if (done && !msaa)
+    {
+        color->msaaFresh = false;
+    }
+    if (phase == 0)
+    {
+        s_held = done;
+        s_source = color;
+    }
+    s_done = color->image;
+    return done ? 1 : 0;
 }
 
 extern "C" void d3_light_fog(const void * fog)
@@ -6547,7 +6911,7 @@ extern "C" void d3_set_upscale(int) {}      // MetalFX's setting; FSR 1 has its 
 // What the Options menu offers with this renderer (src/mods/mod_rows.h): the picture filters
 // (1) and the Vulkan passes, FSR 1, RCAS and MSAA (4); not MetalFX or the Metal sharpen (2).
 // 8: FSR 3 (src/mods/fsr3.cpp draws the 3D picture smaller and calls d3_fsr3_upscale).
-extern "C" int d3_renderer_filters(void) { return (g_post ? 1 | 4 | 64 | 128 | 256 | 512 | 1024 : 0) | (g_fsr3 ? 8 : 0) | 16; }  // 16: d3_gpu_frame_us; 64: d3_light_shadows; 128: d3_spell_glow; 256: d3_light_fog; 512: d3_tone_map; 1024: d3_bounce_light
+extern "C" int d3_renderer_filters(void) { return (g_post ? 1 | 4 | 64 | 128 | 256 | 512 | 1024 : 0) | (g_fsr3 ? 8 : 0) | (g_post && g_hdrPossible ? 2048 : 0) | 16; }  // 16: d3_gpu_frame_us; 64: d3_light_shadows; 128: d3_spell_glow; 256: d3_light_fog; 512: d3_tone_map; 1024: d3_bounce_light; 2048: HDR output
 
 // The GPU's time for the last finished frame in microseconds (from the frame's timestamp
 // queries), or -1 before the first or where the GPU has no timestamps: the game's dynamic

@@ -92,10 +92,23 @@ bool DrawBounceLight(VkCommandBuffer cb, const Source & color, VkImageView color
 // then gives off its own colour, not the lit ground behind it.
 bool BounceLightDrawn(VkCommandBuffer cb, const Source & color, const SpellGlow & g);
 
+// HDR output (setting hdr_output; post/hdr.frag): the finished `frame` (GENERAL layout, as big as the
+// window) into the window image `target`, left in the TRANSFER_DST_OPTIMAL layout: as HDR10 (`pq`) or
+// scRGB, white at `paper` nits, nothing past `peak`.
+bool ShowHdr(VkCommandBuffer cb, const Source & frame, VkImage target, VkFormat targetFormat, bool pq, float paper, float peak);
+
+// HDR output: round the game's bloom and colour correction, which keep their result under white. The
+// first scales the light past white in the scene's 16-bit `color` down to white, and keeps how much
+// (post/over.frag); the second scales the corrected picture up again by as much. Both as DrawToneMap.
+bool HoldLight(VkCommandBuffer cb, const Source & color, VkImageView colorAttach, int width, int height,
+               VkImageView msaaAttach = VK_NULL_HANDLE, VkSampleCountFlagBits msaaSamples = VK_SAMPLE_COUNT_1_BIT);
+bool GiveLightBack(VkCommandBuffer cb, const Source & color, VkImageView colorAttach, int width, int height,
+                   VkImageView msaaAttach = VK_NULL_HANDLE, VkSampleCountFlagBits msaaSamples = VK_SAMPLE_COUNT_1_BIT);
+
 // The HDR tone map (setting hdr): the scene's 16-bit `color`, `width` x `height` of it, eased back
-// under white above `knee` (post/tone.frag), drawn over itself from a copy. Single-sampled: after
+// under `ceiling` (1: white; more with HDR output) above `knee` (post/tone.frag), drawn over itself from a copy. Single-sampled: after
 // the MSAA resolve.
-bool DrawToneMap(VkCommandBuffer cb, const Source & color, VkImageView colorAttach, int width, int height, float knee,
+bool DrawToneMap(VkCommandBuffer cb, const Source & color, VkImageView colorAttach, int width, int height, float knee, float ceiling,
                  VkImageView msaaAttach = VK_NULL_HANDLE, VkSampleCountFlagBits msaaSamples = VK_SAMPLE_COUNT_1_BIT);
 
 // The spell glow's settings, as src/mods/light_shadows.cpp passes them (D3SpellGlow).
