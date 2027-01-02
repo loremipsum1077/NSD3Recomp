@@ -1387,10 +1387,11 @@ void D3ModAltarCache(const ActorCommonData & tACD, Unk4b8080 & tCost)
 // shards, which the game counts as unique-equipped gems too, keep the game's limits.
 extern "C" BOOL sub_71004f8950(GBID gbidItem);  // X/Common/Items.cpp: a soul shard
 thread_local int gnD3ModRestoringItems = 0;     // sRestoreItem calls running (ActorInventory.cpp, patched)
-BOOL D3ModManySanctified() { return gnD3ModRestoringItems > 0 || d3_mod_on("many_sanctified"); }
+BOOL D3ModRestoringItems() { return gnD3ModRestoringItems > 0; }
+BOOL D3ModManySanctified() { return D3ModRestoringItems() || d3_mod_on("many_sanctified"); }
 BOOL D3ModSameGemAllowed(GBID gbid)
 {
-    return (gnD3ModRestoringItems > 0 || d3_mod_on("same_gems")) && !sub_71004f8950(gbid);
+    return (D3ModRestoringItems() || d3_mod_on("same_gems")) && !sub_71004f8950(gbid);
 }
 
 // Gems whose strengths can't just be added, or two would stop all of a kind of damage, or stop
