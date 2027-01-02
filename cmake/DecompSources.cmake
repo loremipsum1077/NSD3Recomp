@@ -1737,18 +1737,19 @@ d3_patch_source("${_ui}/UIConsoleStartupFlow.cpp"
     --replace "    if (CGameGetRealTicks() - sgtStartupFlowData.dwStartupScreenStartTicks > dwDelay &&"
               "    if (${_qol_NoAutosaveNotice} && sgtStartupFlowData.eStartupFlowScreen == AUTOSAVEWARNING_SCREEN) { dwDelay = 0$<SEMICOLON> } if (CGameGetRealTicks() - sgtStartupFlowData.dwStartupScreenStartTicks > dwDelay &&")
 # AnySlot: armour and jewellery in any armour or jewellery slot (not the hands).
-# NoUniqueEquip: wear more than one of a unique-equipped legendary, such as two of a ring. Gear
-# read back from a save passes whatever the setting, or turning it off would move the second one
-# to the bag, and delete it when the bag is full (issue 614, D3ModRestoringItems).
+# NoUniqueEquip: wear more than one of a unique-equipped legendary, such as two of a ring.
+# For both, gear read back from a save passes whatever the setting, or turning it off would move
+# what no longer fits to the bag, and delete it when the bag is full (issue 614,
+# D3ModRestoringItems in src/mods/cheats.cpp).
 # AutoPickup: walking over legendary and set items picks them up, like gold; AutoPickupAll: any
 # item. Items the hero drops are marked so they stay on the ground, and while there are AI heroes
 # (issue 552) all of them are, so that those know what somebody dropped.
 # Kind: port.
 d3_patch_source("X/Common/ActorInventory.cpp"
     --replace "    if (!ItemIsAllowedInSlot(tInvLoc.eSlot, pItemTypeDef))"
-              "    if (!ItemIsAllowedInSlot(tInvLoc.eSlot, pItemTypeDef) && !(${_qol_AnySlot} && tInvLoc.eSlot >= SLOT_PLAYER_BODYSLOT_START && tInvLoc.eSlot < SLOT_PLAYER_BODYSLOT_END && tInvLoc.eSlot != SLOT_PLAYER_RIGHT_HAND && tInvLoc.eSlot != SLOT_PLAYER_LEFT_HAND && pItemTypeDef->eBodySlot1 >= SLOT_PLAYER_BODYSLOT_START && pItemTypeDef->eBodySlot1 < SLOT_PLAYER_BODYSLOT_END && pItemTypeDef->eBodySlot1 != SLOT_PLAYER_RIGHT_HAND && pItemTypeDef->eBodySlot1 != SLOT_PLAYER_LEFT_HAND))"
+              "    extern BOOL D3ModRestoringItems()$<SEMICOLON> if (!ItemIsAllowedInSlot(tInvLoc.eSlot, pItemTypeDef) && !((${_qol_AnySlot} || D3ModRestoringItems()) && tInvLoc.eSlot >= SLOT_PLAYER_BODYSLOT_START && tInvLoc.eSlot < SLOT_PLAYER_BODYSLOT_END && tInvLoc.eSlot != SLOT_PLAYER_RIGHT_HAND && tInvLoc.eSlot != SLOT_PLAYER_LEFT_HAND && pItemTypeDef->eBodySlot1 >= SLOT_PLAYER_BODYSLOT_START && pItemTypeDef->eBodySlot1 < SLOT_PLAYER_BODYSLOT_END && pItemTypeDef->eBodySlot1 != SLOT_PLAYER_RIGHT_HAND && pItemTypeDef->eBodySlot1 != SLOT_PLAYER_LEFT_HAND))"
     --replace "    if (ItemIsUniqueEquipped(tACDItem))"
-              "    extern BOOL D3ModRestoringItems()$<SEMICOLON> if (!${_qol_NoUniqueEquip} && !D3ModRestoringItems() && ItemIsUniqueEquipped(tACDItem))"
+              "    if (!${_qol_NoUniqueEquip} && !D3ModRestoringItems() && ItemIsUniqueEquipped(tACDItem))"
     --replace "        if (ItemIsUniqueEquipped(gbidItem))"
               "        if (!${_qol_NoUniqueEquip} && ItemIsUniqueEquipped(gbidItem))"
     --replace "                (gbidLinkedPowerOutter != GBID_NONE || gbidLinkedPowerInner != GBID_NONE))"
