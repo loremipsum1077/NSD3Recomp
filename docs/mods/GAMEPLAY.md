@@ -170,7 +170,8 @@ corruption and the developer keys.
   - `AnySlot`: armour and jewellery go in any armour or jewellery slot. Weapons and
     off-hands stay in the hands. A hero saved wearing items this way needs the mod
     left on to load them there.
-  - `NoUniqueEquip`: wear two of a unique-equipped legendary, such as a ring.
+  - `NoUniqueEquip`: wear two of a unique-equipped legendary, such as a ring. Two you wear
+    when it is turned off stay on until you take one off.
   - `AutoPickup` (row on [Loot Filter](LOOT-FILTER.md)): walking over a legendary or set item picks it up, like gold. Items
     the hero drops stay on the ground.
   - `AutoPickupAll` (row on [Loot Filter](LOOT-FILTER.md)): walking over any item picks it up, like gold (issue #100). Items the
